@@ -12,10 +12,14 @@
    particle emitters. */
 
 #ifdef __psyz
+void MpAddRemoteActors(void); /* src/native/game/mp/remote.c */
 void MpDrawRemotePlayers(void);
 #endif
 
 void ComposeFrameScene(void) {
+#ifdef __psyz
+  MpAddRemoteActors();
+#endif
   BuildActorDrawList();
   FillWord(&g_apMainDrawEntityList, 0, FRAME_ARENA_LIST_WORDS);
   EmitActorDrawList();

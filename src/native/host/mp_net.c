@@ -61,7 +61,7 @@ typedef int mp_socket;
 #include "mp_net.h"
 #include "native_host.h"
 
-#define MP_VERSION 1
+#define MP_VERSION 2
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 #define MP_HELLO_MS 500
@@ -77,6 +77,9 @@ typedef int mp_socket;
 
 /* The game's globals (include/globals.h, config/symbol_addrs.txt). */
 #define ADDR_SPYRO_BLOCK 0x80078a58u
+/* The flame breath's state, g_anSpyroFlameAnchorPos .. g_anSpyroFlameSlotPrevPos
+   (g_bSpyroFlameActive at +0x98): what DrawSpyroFlameTrails reads. */
+#define ADDR_FLAME 0x800786c8u
 #define ADDR_GAMESTATE 0x800757d8u
 #define ADDR_LEVEL 0x8007596cu
 #define ADDR_SPARX_HEALTH 0x80078bbcu
@@ -146,6 +149,7 @@ typedef struct Player {
   char name[MP_NAME_LEN];
   int level, gamestate, health, lives;
   unsigned char block[MP_SPYRO_BLOCK];
+  unsigned char flame[MP_FLAME_BYTES];
 } Player;
 
 static int mode;
@@ -326,8 +330,13 @@ static int build_state(unsigned char *buf, int id, uint32_t seq,
   buf[o++] = (unsigned char)(p->lives < 0 ? 0 : p->lives > 255 ? 255 : p->lives);
   memcpy(buf + o, p->name, MP_NAME_LEN);
   o += MP_NAME_LEN;
-  n = rle_encode(p->block, MP_SPYRO_BLOCK, buf + o + 2,
-                 MP_PACKET_MAX - o - 2);
+  {
+    unsigned char both[MP_SPYRO_BLOCK + MP_FLAME_BYTES];
+
+    memcpy(both, p->block, MP_SPYRO_BLOCK);
+    memcpy(both + MP_SPYRO_BLOCK, p->flame, MP_FLAME_BYTES);
+    n = rle_encode(both, (int)sizeof(both), buf + o + 2, MP_PACKET_MAX - o - 2);
+  }
   if (n < 0) {
     return -1;
   }
@@ -368,9 +377,15 @@ static int parse_state(const unsigned char *buf, int len, Player *p,
   o += MP_NAME_LEN;
   memcpy(&blen, buf + o, 2);
   o += 2;
-  if (id >= MP_MAX_PLAYERS || o + blen != len ||
-      !rle_decode(buf + o, blen, p->block, MP_SPYRO_BLOCK)) {
-    return -1;
+  {
+    unsigned char both[MP_SPYRO_BLOCK + MP_FLAME_BYTES];
+
+    if (id >= MP_MAX_PLAYERS || o + blen != len ||
+        !rle_decode(buf + o, blen, both, (int)sizeof(both))) {
+      return -1;
+    }
+    memcpy(p->block, both, MP_SPYRO_BLOCK);
+    memcpy(p->flame, both + MP_SPYRO_BLOCK, MP_FLAME_BYTES);
   }
   return id;
 }
@@ -394,6 +409,7 @@ static void store_state(int id, const Player *in, uint32_t seq) {
   p->health = in->health;
   p->lives = in->lives;
   memcpy(p->block, in->block, MP_SPYRO_BLOCK);
+  memcpy(p->flame, in->flame, MP_FLAME_BYTES);
 }
 
 static void read_local(Player *p) {
@@ -405,6 +421,7 @@ static void read_local(Player *p) {
   p->health = read_int(ADDR_SPARX_HEALTH);
   p->lives = read_int(ADDR_EXTRA_LIVES);
   memcpy(p->block, psx(ADDR_SPYRO_BLOCK), MP_SPYRO_BLOCK);
+  memcpy(p->flame, psx(ADDR_FLAME), MP_FLAME_BYTES);
 }
 
 /* --- shared progress ----------------------------------------------------- */
@@ -470,7 +487,7 @@ static void apply_flags(const unsigned char *f, int exact) {
         if ((next & ~cur) >> b & 1 &&
             w2c_spyro_native_mp_despawn(native_instance(),
                                         (u32)((w % 8) * 32 + b)) != 0) {
-          printf("mp: gem %d taken by another player\n", (w % 8) * 32 + b);
+          printf("mp: actor %d taken by another player\n", (w % 8) * 32 + b);
         }
       }
     }
@@ -1432,6 +1449,20 @@ void mp_frame(void) {
              (int)w2c_spyro_native_mp_test_pickup(native_instance()));
       test_pickup = 0;
     }
+    {
+      static int test_dragon = -1; /* SPYROMP_TEST_DRAGON: the VSync to free one at */
+
+      if (test_dragon < 0) {
+        const char *v = getenv("SPYROMP_TEST_DRAGON");
+
+        test_dragon = v != NULL ? atoi(v) : 0;
+      }
+      if (test_dragon > 0 && native_frames_run() >= test_dragon && gs == GS_GAMEPLAY) {
+        printf("mp: test rescue of the dragon in actor %d\n",
+               (int)w2c_spyro_native_mp_test_dragon(native_instance()));
+        test_dragon = 0;
+      }
+    }
 
     if (gs == GS_TITLE && adopted) {
       adopted = 0; /* a new game or another save: start sharing again */
@@ -1505,6 +1536,7 @@ int mp_remote_block(int slot, void *dst) {
     return 0;
   }
   memcpy(dst, p->block, MP_SPYRO_BLOCK);
+  memcpy((unsigned char *)dst + MP_SPYRO_BLOCK, p->flame, MP_FLAME_BYTES);
   return 1;
 }
 

@@ -21,6 +21,7 @@ enum {
   MP_MAX_PLAYERS = 16,
   MP_NAME_LEN = 24, /* bytes, NUL included */
   MP_SPYRO_BLOCK = 0x2A4,
+  MP_FLAME_BYTES = 0x138, /* the flame breath, after the block in packets */
 };
 
 typedef struct MpPlayerInfo {
@@ -43,7 +44,7 @@ void mp_shutdown(void);
 int mp_active(void);
 
 /* For the game's draw (imports.c): copies remote slot SLOT's dragon block
-   into DST and returns 1 when it should be drawn this frame (fresh, in
+   and then its flame state (MP_SPYRO_BLOCK + MP_FLAME_BYTES bytes) into DST and returns 1 when it should be drawn this frame (fresh, in
    gameplay, in the local player's level); else 0. */
 int mp_remote_block(int slot, void *dst);
 

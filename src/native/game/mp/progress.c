@@ -5,6 +5,8 @@
  * RAM. What it can't do from outside is take a gem another player just
  * picked up out of the level this player is standing in: that is this. */
 
+#include "actor_modes.h"
+#include "actor_states.h"
 #include "actor_type.h"
 #include "camera.h"
 #include "cd_stream.h"
@@ -24,8 +26,22 @@ __attribute__((export_name("native_mp_despawn"))) int native_mp_despawn(int idx)
     return 0;
   }
   a = &g_pActorListBase[idx];
-  if (a >= g_pActorPoolDynBase || a->mode >= ACTOR_MODE_DORMANT ||
-      a->type < ACTOR_TYPE_GEM_1 || a->type > ACTOR_TYPE_GEM_25) {
+  if (a >= g_pActorPoolDynBase || a->mode >= ACTOR_MODE_DORMANT) {
+    return 0;
+  }
+  if (a->type == ACTOR_TYPE_DRAGON_STATUE && a->mode != STATUE_RESCUING) {
+    /* Another player freed this dragon: as when the statue holds a dragon
+       already freed, its checkpoint arms and the statue goes. */
+    DragonStatueState *st = a->state;
+
+    if (st->partner != -1) {
+      g_pActorListBase[st->partner].mode = CHECKPT_ARMED;
+    }
+    g_pfnLevelEmitParticles(6, EMIT_ACTOR_SPARK, a, 0xffffff);
+    DespawnActorRecord(a);
+    return 1;
+  }
+  if (a->type < ACTOR_TYPE_GEM_1 || a->type > ACTOR_TYPE_GEM_25) {
     return 0;
   }
   g_pfnLevelEmitParticles(6, EMIT_ACTOR_SPARK, a,
@@ -38,6 +54,35 @@ __attribute__((export_name("native_mp_despawn"))) int native_mp_despawn(int idx)
 /* Test hook (SPYROMP_TEST_PICKUP on the host): picks up the loaded gem
    nearest to Spyro the way the game does, then takes it out of the level.
    Returns its pool index, or -1 when there is none. */
+/* Test hook (SPYROMP_TEST_DRAGON): frees the level's first dragon statue the
+   way the statue does for a dragon already freed, without the cutscene.
+   Returns the statue's actor index, -1 when there is none. */
+__attribute__((export_name("native_mp_test_dragon"))) int
+native_mp_test_dragon(void) {
+  Actor *a;
+
+  if (g_nGamestate != GS_GAMEPLAY) {
+    return -1;
+  }
+  for (a = g_pActorListBase; a < g_pActorPoolDynBase && a->mode != 0xFF; a++) {
+    DragonStatueState *st;
+
+    if (a->type != ACTOR_TYPE_DRAGON_STATUE || a->mode >= ACTOR_MODE_DORMANT) {
+      continue;
+    }
+    st = a->state;
+    CommitActorKillGems(0, a);
+    g_anLevelDragonsRescued[g_nLevelIndex]++;
+    g_nTotalDragonsRescued++;
+    if (st->partner != -1) {
+      g_pActorListBase[st->partner].mode = CHECKPT_ARMED;
+    }
+    DespawnActorRecord(a);
+    return a - g_pActorListBase;
+  }
+  return -1;
+}
+
 __attribute__((export_name("native_mp_test_pickup"))) int
 native_mp_test_pickup(void) {
   Actor *a, *best = 0;
