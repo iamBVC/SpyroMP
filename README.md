@@ -1,0 +1,330 @@
+# SpyroMP
+
+A native Windows x64 build of **Spyro the Dragon** (PlayStation, 1998), made
+from a community decompilation of the game, with an added **online co-op
+mode**: several players go through the story together, each on their own PC.
+
+> **No game data is included.** You need your own copy of the original disc
+> (*Spyro the Dragon*, USA release) to run anything. See
+> [Legal notice](#legal-notice).
+
+---
+
+## Contents
+
+- [What this is](#what-this-is)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Setup](#setup)
+- [Building](#building)
+- [Running the game](#running-the-game)
+- [Online co-op](#online-co-op)
+- [Configuration](#configuration)
+- [Command-line options](#command-line-options)
+- [Repository layout](#repository-layout)
+- [How it works](#how-it-works)
+- [Known limitations](#known-limitations)
+- [Credits](#credits)
+- [Legal notice](#legal-notice)
+
+---
+
+## What this is
+
+The game's code comes from
+[open-spyro](https://github.com/theMagicalKarp/open-spyro), a community decompilation of the original
+PlayStation executable into C (plus a small set of hand-written assembly
+routines). This repository takes that code and runs it natively on Windows:
+
+1. the game's C is compiled to WebAssembly (wasi-sdk),
+2. the WebAssembly is translated back into C (wasm2c),
+3. that C is compiled with MSVC together with
+   [PsyZ](https://github.com/Xeeynamo/psyz), a reimplementation of the
+   PlayStation SDK on top of SDL3 (GPU rendering, audio, input).
+
+The result is a single `spyro.exe`. The game's levels, models, textures, sound
+and music are read at run time from **your** disc image; they are never part
+of this repository.
+
+## Features
+
+- Native Windows x64 executable, no emulator.
+- Any window size, resolution scaling up to 8x, widescreen (16:9, 21:9, or
+  any aspect up to 8:3).
+- Keyboard or gamepad, with remappable keys and an optional right-stick
+  camera.
+- Memory card saves in a standard 128 KiB `.mcd` file.
+- **Online co-op** (UDP, one player hosts, up to 16 players):
+  - every player sees the others' dragons, with their names above them;
+  - a player list with each player's health (Sparx's colour) and lives;
+  - shared progress: gems, dragons and eggs collected by anyone count for
+    everyone;
+  - enemies and other level actors are kept in sync;
+  - the group always travels together: when one player enters a portal, the
+    others follow with the same flight and treasure tally;
+  - the other players' flame breath, Sparx and sounds (positioned in 3D and
+    fading with distance);
+  - each player keeps their own lives and respawns at their own checkpoint.
+
+## Requirements
+
+- Windows 10 or 11, 64-bit.
+- **Visual Studio 2022** with the *Desktop development with C++* workload
+  (MSVC x64 and the Windows SDK).
+- **CMake** 3.21 or newer and **Ninja**, on `PATH`.
+- **Python** 3.10 or newer, on `PATH`.
+- **Git for Windows** (for Git Bash, which runs the toolchain setup script).
+- Your own disc image of *Spyro the Dragon* (USA), as a `.cue` file with its
+  `.bin`.
+
+## Setup
+
+1. **Clone the repository**
+
+   ```powershell
+   git clone https://github.com/iamBVC/SpyroMP.git
+   cd SpyroMP
+   ```
+
+2. **Install the toolchain** (once). From **Git Bash** in the repository
+   folder:
+
+   ```bash
+   bash tools/setup_toolchain.sh
+   ```
+
+   It downloads and builds, into `build/toolchain/` (git-ignored):
+   - wasi-sdk 34 (clang for WebAssembly, with its sysroot),
+   - wabt 1.0.42 (for `wasm2c` and its runtime),
+   - SDL3 3.4.16 (static).
+
+3. **Add your disc.** Copy your `.cue` and `.bin` files into the `disc/`
+   folder. The first `.cue` found there is used, so no configuration is needed.
+   The folder is git-ignored apart from its `.gitkeep`.
+
+4. **Optional: create your settings.** Copy `spyro.example.toml` to
+   `spyro.toml` (git-ignored) and edit it. Every key is optional.
+
+## Building
+
+From PowerShell in the repository folder:
+
+```powershell
+.\build.ps1
+```
+
+This loads the MSVC environment by itself, configures CMake with Ninja and
+builds a Release executable at `build\win64\spyro.exe`.
+
+| Option | Effect |
+| --- | --- |
+| `-Config RelWithDebInfo` / `-Config Debug` | another build type |
+| `-Clean` | delete `build\win64` first |
+| `-Run` | start the game after building |
+
+## Running the game
+
+```powershell
+.\build\win64\spyro.exe
+```
+
+The game boots as on the console: logo, title screen, then *New game* or
+*Load game* from the memory card.
+
+Default keyboard controls (changeable in `spyro.toml`):
+
+| PlayStation | Keys |
+| --- | --- |
+| D-pad | `W` `A` `S` `D` or the arrow keys |
+| Cross (jump) | `K` or `Space` |
+| Square (charge) | `J` |
+| Circle (flame) | `L` |
+| Triangle | `I` |
+| L1 / R1 | `Q` / `E` |
+| L2 / R2 (camera) | `U` / `O` |
+| Start | `Enter` |
+| Select | `Backspace` |
+
+A connected gamepad works without any setup. The backquote key `` ` `` (or
+L3+R3) toggles a diagnostics overlay.
+
+## Online co-op
+
+One player **hosts**, the others **join** with the host's address. Everyone
+needs their own copy of the game, built from the same version of this
+repository: the network protocol is versioned and mismatched builds can't
+connect.
+
+### Hosting
+
+```powershell
+.\build\win64\spyro.exe --host --name YourName
+```
+
+Start or load a game from the title menu as usual. The host's save is the
+group's save: its progress becomes everyone's.
+
+The host must accept **UDP port 47300** (or the port set in `spyro.toml`):
+allow it through the Windows firewall and, for players outside your local
+network, forward it on your router.
+
+### Joining
+
+```powershell
+.\build\win64\spyro.exe --join HOST_ADDRESS --name YourName
+```
+
+`HOST_ADDRESS` is an IP address or host name, optionally followed by
+`:port`. A joining game waits on the title screen, with its controls disabled,
+until the host is in play. It then loads straight into the host's level with
+the group's progress.
+
+### Helper scripts
+
+`StartHost.bat` and `StartClient.bat` start a host and a client on the same
+PC (the client joins `127.0.0.1`), which is handy for testing. Edit the name
+and address in them to suit. Each run writes its full output to
+`logs\host_<date>_<time>.log` or `logs\client_<date>_<time>.log`
+(git-ignored).
+
+### What is shared, and what is not
+
+| Shared by the group | Kept by each player |
+| --- | --- |
+| gems, dragons, eggs and the totals | lives and health |
+| collected gems and defeated enemies | the last checkpoint reached |
+| freed dragons (the statue disappears for everyone) | the camera and the controls |
+| the current level (the group travels together) | the memory card |
+
+## Configuration
+
+Settings are read from `spyro.toml` in the repository root (the executable
+finds it from `build\win64` by itself), or from the files passed with
+`--config`. Command-line options override them. `spyro.example.toml` documents every
+key. The main sections:
+
+| Section | What it sets |
+| --- | --- |
+| `disc` | the `.cue` to use (default: the first one in `disc/`) |
+| `[memcard]` | the memory card files for ports 1 and 2 |
+| `[input]`, `[input.analog.*]`, `[input.camera]` | pad type, stick response, right-stick camera |
+| `[input.keyboard]` | the keys for each pad button |
+| `[video]` | resolution scale, aspect ratio, HUD placement |
+| `[multiplayer]` | `mode` (`off`, `host`, `join`), `address`, `port`, `name` |
+| `[debug]`, `[debug.start]` | frame limiter, logging, overlay, booting straight into a level |
+
+Any key can also be set from the command line with
+`--set KEY=VALUE`, for example `--set video.aspect=21:9`.
+
+## Command-line options
+
+| Option | Effect |
+| --- | --- |
+| `--host` | host an online game |
+| `--join HOST[:PORT]` | join the host at that address |
+| `--name NAME` | your name in the player list |
+| `--disc FILE.cue` | use this disc image |
+| `--memcard FILE.mcd` / `--memcard2 FILE.mcd` | memory card for port 1 / 2 (`none` = empty) |
+| `--resolution-scale N` | render scale 1 to 8, or `auto` |
+| `--aspect W:H` | aspect ratio (`4:3`, `16:9`, `21:9`, ... or `auto`) |
+| `--set KEY=VALUE` | set any configuration key |
+| `--config FILE.toml` / `--no-config` | read this settings file / none |
+| `--fast` | no frame limiter |
+| `--log-level LEVEL` | `debug`, `info`, `warn` or `error` |
+
+Testing and automation options: `--headless`, `--frames N`, `--screenshot`,
+`--capture`, `--shot N`, `--press N:BUTTONS[:HOLD]`, `--warp N:LEVEL`,
+`--deterministic`, `--ram-dump`, `--wav`. Their full description is at the top
+of `src/native/host/main.c`.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/main/`, `src/overlays/`, `include/` | the decompiled game code (C) and its headers |
+| `asm/` | the routines kept as assembly, and the game's data sections |
+| `src/native/game/` | native-only game code: multiplayer (`mp/`), debug helpers |
+| `src/native/host/` | the Windows host: entry point, config, input, overlay, networking (`mp_net.c`) |
+| `src/native/handasm/` | the assembly routines translated to C |
+| `config/` | symbol addresses and the overlay and WAD layout |
+| `cmake/`, `CMakeLists.txt`, `build.ps1` | the build |
+| `tools/` | toolchain setup and the build helper `spyrotool` (Python) |
+| `third_party/` | PsyZ, Dear ImGui, ImPlot, tomlc17 |
+| `disc/` | where your disc image goes (git-ignored) |
+
+## How it works
+
+- **Memory.** The game runs in a WebAssembly memory laid out like the
+  PlayStation's address space, so its pointers and fixed addresses work
+  unchanged.
+- **Data.** The executable's and overlays' read-only and initialised data are
+  generated at build time from `asm/**/data/` and built into the executable.
+  Everything else (levels, models, textures, sound, music, cutscenes) is
+  streamed from your disc image, as on the console.
+- **Multiplayer.** Every frame each player sends a compact state packet: the
+  dragon's state block, the flame breath, health, lives and recent sound
+  events. Other players are drawn by briefly swapping their state into the
+  game's single Spyro record and calling the game's own drawing routines.
+  Shared progress is merged by the host from each player's own contributions,
+  so nothing is counted twice. Each enemy is simulated by the player nearest to
+  it and its state is sent to the others; hits and pickups travel as events.
+  The details are in the comments of `src/native/host/mp_net.c` and
+  `src/native/game/mp/`.
+
+## Known limitations
+
+- Dialogues and cutscenes are not coordinated: while one player is in one, the
+  others keep playing.
+- Flight levels, game over and the pause menu have not been tested in
+  multiplayer.
+- If the host quits, the game ends for everyone; there is no host migration.
+- Only the USA release of the disc is supported.
+
+## Credits
+
+- **[open-spyro](https://github.com/theMagicalKarp/open-spyro)** — the decompilation of *Spyro the Dragon* this project is
+  built on.
+- **[PsyZ](https://github.com/Xeeynamo/psyz)** — the PlayStation SDK
+  reimplementation used to run the game.
+- **[Dear ImGui](https://github.com/ocornut/imgui)** and
+  **[ImPlot](https://github.com/epezent/implot)** — the overlay and player
+  list.
+- **[tomlc17](https://github.com/cktan/tomlc17)** — the settings file parser.
+- **[wasi-sdk](https://github.com/WebAssembly/wasi-sdk)**,
+  **[wabt](https://github.com/WebAssembly/wabt)** and
+  **[SDL3](https://github.com/libsdl-org/SDL)** — the toolchain and platform
+  layer.
+
+## Legal notice
+
+**This is an unofficial, non-commercial fan project.** It is not affiliated
+with, authorised or endorsed by Sony Interactive Entertainment, Insomniac
+Games, Activision or any other rights holder.
+
+- ***Spyro the Dragon*** — the game, its name, characters, artwork, music,
+  sound and all related trademarks — belongs to its respective owners. No
+  claim of ownership is made over any of it.
+- **No game assets are distributed.** The disc image is excluded from this
+  repository (`.gitignore` blocks `.bin`, `.cue`, `.iso` and `.chd` files and
+  the contents of `disc/`). To play you need your own legally obtained copy of
+  the game.
+- **The game code.** The C sources and assembly in this repository are a
+  decompilation of the original game, modified to run natively and to add
+  multiplayer. They are derived from the original work. The maintainers of
+  this repository claim no copyright or other rights over them, original or
+  modified.
+- **No license is granted by this repository** over the game or the code
+  derived from it. Any original additions by this repository's maintainers are
+  dedicated to the public domain under
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as far as the
+  law allows, in the same spirit as the open-spyro project.
+- **Built executables are not to be shared.** `spyro.exe` embeds the game's
+  original data sections, so it should only be built and used by people who
+  own the game.
+- **Third-party components** in `third_party/` keep their own licenses, found
+  in each folder: PsyZ (MIT), Dear ImGui (MIT), ImPlot (MIT) and tomlc17 (MIT).
+  The toolchain downloaded by `tools/setup_toolchain.sh` (wasi-sdk, wabt,
+  SDL3) is under its own licenses.
+
+If you are a rights holder and have a concern about this repository, please
+open an issue and it will be addressed promptly.
