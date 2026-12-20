@@ -61,9 +61,16 @@ typedef int mp_socket;
 #include "mp_net.h"
 #include "native_host.h"
 
-#define MP_VERSION 2
+#define MP_VERSION 3
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
+/* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
+   long as they are MP_SND_SEND_FRAMES old at most, so a lost packet loses
+   none; a received one older than MP_SND_MAX_AGE_MS is not played. */
+#define MP_SND_RING 8
+#define MP_SND_SEND_FRAMES 20
+#define MP_SND_QUEUE 32
+#define MP_SND_MAX_AGE_MS 300
 #define MP_HELLO_MS 500
 #define MP_SEND_EVERY 2 /* VSyncs between state packets: ~30 a second */
 #define MP_PACKET_MAX 2048
@@ -150,6 +157,19 @@ typedef struct Player {
   int level, gamestate, health, lives;
   unsigned char block[MP_SPYRO_BLOCK];
   unsigned char flame[MP_FLAME_BYTES];
+  /* Its sound events: the local player's last MP_SND_RING (seq, packed sound,
+     frame made); on a received one, the ones parsed from its last STATE. */
+  uint16_t snd_head; /* the seq of the newest; 0 = none yet */
+  uint16_t snd_seq[MP_SND_RING];
+  uint32_t snd_ev[MP_SND_RING];
+  uint32_t snd_frame[MP_SND_RING];
+  int snd_n;
+  /* Receiving: the newest seq queued, and the queue for the game to play. */
+  int snd_started;
+  uint16_t snd_seen;
+  uint32_t snd_q[MP_SND_QUEUE];
+  uint64_t snd_q_ms[MP_SND_QUEUE];
+  int snd_q_n;
 } Player;
 
 static int mode;
@@ -345,7 +365,25 @@ static int build_state(unsigned char *buf, int id, uint32_t seq,
 
     memcpy(buf + o, &len, 2);
   }
-  return o + 2 + n;
+  o += 2 + n;
+  /* The recent sound events, oldest first: u8 count, then (u16 seq, u32
+     event) each. */
+  {
+    int at = o++, count = 0;
+
+    for (int k = p->snd_n - 1; k >= 0; k--) {
+      if ((uint32_t)frame_count - p->snd_frame[k] > MP_SND_SEND_FRAMES ||
+          o + 6 > MP_PACKET_MAX) {
+        continue;
+      }
+      memcpy(buf + o, &p->snd_seq[k], 2);
+      memcpy(buf + o + 2, &p->snd_ev[k], 4);
+      o += 6;
+      count++;
+    }
+    buf[at] = (unsigned char)count;
+  }
+  return o;
 }
 
 /* Parses a STATE into *P; the sender's id, or -1 if malformed. */
@@ -380,12 +418,21 @@ static int parse_state(const unsigned char *buf, int len, Player *p,
   {
     unsigned char both[MP_SPYRO_BLOCK + MP_FLAME_BYTES];
 
-    if (id >= MP_MAX_PLAYERS || o + blen != len ||
+    if (id >= MP_MAX_PLAYERS || o + blen + 1 > len ||
         !rle_decode(buf + o, blen, both, (int)sizeof(both))) {
       return -1;
     }
     memcpy(p->block, both, MP_SPYRO_BLOCK);
     memcpy(p->flame, both + MP_SPYRO_BLOCK, MP_FLAME_BYTES);
+  }
+  o += blen;
+  p->snd_n = buf[o++];
+  if (p->snd_n > MP_SND_RING || o + p->snd_n * 6 != len) {
+    return -1;
+  }
+  for (int k = 0; k < p->snd_n; k++, o += 6) {
+    memcpy(&p->snd_seq[k], buf + o, 2);
+    memcpy(&p->snd_ev[k], buf + o + 2, 4);
   }
   return id;
 }
@@ -394,6 +441,32 @@ static int parse_state(const unsigned char *buf, int len, Player *p,
    there (UDP may reorder). */
 static void store_state(int id, const Player *in, uint32_t seq) {
   Player *p = &players[id];
+
+  /* Its sound events first, whatever order the packet came in: the ones
+     newer than any seen go in the queue for the game. A slot taken by a new
+     player starts its numbering afresh. */
+  if (!p->have_state) {
+    p->snd_started = 0;
+    p->snd_q_n = 0;
+  }
+  for (int k = 0; k < in->snd_n; k++) {
+    uint16_t sq = in->snd_seq[k];
+
+    if (p->snd_started && (int16_t)(sq - p->snd_seen) <= 0) {
+      continue;
+    }
+    p->snd_started = 1;
+    p->snd_seen = sq;
+    if (p->snd_q_n == MP_SND_QUEUE) {
+      memmove(p->snd_q, p->snd_q + 1, sizeof(p->snd_q[0]) * (MP_SND_QUEUE - 1));
+      memmove(p->snd_q_ms, p->snd_q_ms + 1,
+              sizeof(p->snd_q_ms[0]) * (MP_SND_QUEUE - 1));
+      p->snd_q_n--;
+    }
+    p->snd_q[p->snd_q_n] = in->snd_ev[k];
+    p->snd_q_ms[p->snd_q_n] = now_ms();
+    p->snd_q_n++;
+  }
 
   if (p->have_state && (int32_t)(seq - p->seq) <= 0) {
     p->last_ms = now_ms();
@@ -1538,6 +1611,49 @@ int mp_remote_block(int slot, void *dst) {
   memcpy(dst, p->block, MP_SPYRO_BLOCK);
   memcpy((unsigned char *)dst + MP_SPYRO_BLOCK, p->flame, MP_FLAME_BYTES);
   return 1;
+}
+
+void mp_sound_out(uint32_t ev) {
+  Player *p;
+
+  if (mode == MODE_OFF || my_id < 0) {
+    return;
+  }
+  p = &players[my_id];
+  if (p->snd_n == MP_SND_RING) {
+    p->snd_n--;
+  }
+  memmove(p->snd_seq + 1, p->snd_seq, sizeof(p->snd_seq[0]) * (size_t)p->snd_n);
+  memmove(p->snd_ev + 1, p->snd_ev, sizeof(p->snd_ev[0]) * (size_t)p->snd_n);
+  memmove(p->snd_frame + 1, p->snd_frame,
+          sizeof(p->snd_frame[0]) * (size_t)p->snd_n);
+  if (++p->snd_head == 0) {
+    p->snd_head = 1;
+  }
+  p->snd_seq[0] = p->snd_head;
+  p->snd_ev[0] = ev;
+  p->snd_frame[0] = (uint32_t)frame_count;
+  p->snd_n++;
+}
+
+int mp_sound_in(int slot, uint32_t *out, int max) {
+  Player *p;
+  int n = 0;
+  uint64_t now;
+
+  if (mode == MODE_OFF || slot < 0 || slot >= MP_MAX_PLAYERS ||
+      slot == my_id || my_id < 0) {
+    return 0;
+  }
+  p = &players[slot];
+  now = now_ms();
+  for (int k = 0; k < p->snd_q_n; k++) {
+    if (now - p->snd_q_ms[k] <= MP_SND_MAX_AGE_MS && n < max) {
+      out[n++] = p->snd_q[k];
+    }
+  }
+  p->snd_q_n = 0;
+  return n;
 }
 
 void mp_set_tag(int slot, int x, int y, int depth) {

@@ -34,6 +34,10 @@ extern volatile unsigned short
 
 #define ENT ((SAMPLEENTRY *)g_pLevelSampleBankEntries + sampleId)
 
+#ifdef __psyz
+void MpOnSound(unsigned int sampleId, Actor *owner, unsigned int mode); /* src/native/game/mp/sound.c */
+#endif
+
 /* Start sample `sampleId` on a free software mixer row, owned by entity
    `owner`. `mode` is the row's flag group (actor_type.h): SFX_MODE_FLAT (4),
    SFX_MODE_3D (8, positional) or SFX_MODE_PANNED (0x10, caller-supplied pan).
@@ -64,6 +68,9 @@ unsigned int PlaySoundEffect(unsigned int sampleId, Actor *owner,
   int range;
   short *cam;
 
+#ifdef __psyz
+  MpOnSound(sampleId, owner, mode);
+#endif
   cam = g_anCameraEulerYawBlock;
   voice = -1;
   switch (mode) {

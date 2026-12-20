@@ -83,6 +83,10 @@ void StopSoundVoiceByIndex(int index, int mode) {
 
 extern SPUVOICEROW g_aSpuVoiceRows[]; /* the 24 mixer rows */
 
+#ifdef __psyz
+void MpOnStopSound(Actor *owner, int mode); /* src/native/game/mp/sound.c */
+#endif
+
 /* Stop every software voice row owned by `owner` (0x800562a4). mode 1
    (VOICE_STOP_ALL) stops unconditionally; mode 2 (VOICE_STOP_LOOPING) only
    stops rows whose nFlags has VOICE_ROW_LOOPING. A stopped row silences its
@@ -96,6 +100,10 @@ void StopSoundVoicesByOwner(Actor *owner, int mode) {
   int i = 0;
   int one = 1;
   int two = 2;
+
+#ifdef __psyz
+  MpOnStopSound(owner, mode);
+#endif
   int silence = VOICE_ROW_NONE;
   int idle = VOICE_ROW_STOPPED;
   int noSample = 0xFF;

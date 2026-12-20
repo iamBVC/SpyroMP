@@ -2,6 +2,7 @@
 #ifdef __psyz
 void MpAfterActorsUpdate(void); /* src/native/game/mp/actors.c */
 void MpAfterSpyroTick(void);
+void MpTickRemoteSounds(void); /* src/native/game/mp/sound.c */
 #endif
 #include "actor_cutscene.h"
 #include "actor_states.h"
@@ -2557,6 +2558,7 @@ void GamestateUpdate(void) {
     TickSpyroGameplayFrame();
 #ifdef __psyz
     MpAfterSpyroTick();
+    MpTickRemoteSounds();
 #endif
     if (g_nGamestate == GS_RESPAWN || g_nGamestate == GS_GAME_OVER ||
         g_nGamestate == GS_FLIGHT_RESULTS || g_nGamestate == GS_LEVEL_LOAD) {

@@ -319,6 +319,16 @@ u32 w2c_host_mp_pickups_in(struct w2c_host *h, u32 buf, u32 max) {
   return (u32)mp_pickups_in((int *)PTR(buf), (int)max);
 }
 
+void w2c_host_mp_sound_out(struct w2c_host *h, u32 ev) {
+  (void)h;
+  mp_sound_out(ev);
+}
+
+u32 w2c_host_mp_sound_in(struct w2c_host *h, u32 slot, u32 buf, u32 max) {
+  (void)h;
+  return (u32)mp_sound_in((int)slot, (uint32_t *)PTR(buf), (int)max);
+}
+
 u32 w2c_host_mp_max_players(struct w2c_host *h) {
   (void)h;
   return MP_MAX_PLAYERS;

@@ -48,6 +48,13 @@ int mp_active(void);
    gameplay, in the local player's level); else 0. */
 int mp_remote_block(int slot, void *dst);
 
+/* Sound events (src/native/game/mp/sound.c packs them: kind << 16 | sample).
+   mp_sound_out queues one the local dragon made for the next STATEs;
+   mp_sound_in hands over (up to MAX) the ones remote slot SLOT made since the
+   last call, oldest first, and returns how many. */
+void mp_sound_out(uint32_t ev);
+int mp_sound_in(int slot, uint32_t *out, int max);
+
 /* From the game's draw: remote slot SLOT's name tag goes at framebuffer pixel
    (X, Y), DEPTH in front of the camera (<= 0: behind it). */
 void mp_set_tag(int slot, int x, int y, int depth);
