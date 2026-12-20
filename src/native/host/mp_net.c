@@ -10,9 +10,24 @@
  *   STATE    both  id u8, seq u32, level i16, gamestate u8, health u8,
  *                  lives u8, name[24], len u16, block (zero-run coded)
  *   BYE      both  id u8                          leaving
+ *   PROGRESS c->h  key u32, own counters u16[90], len u16, flags (coded)
+ *   AUTH     h->c  group level i16, counters u16[90], len u16, flags (coded)
+ *   TRAVEL   c->h  level i16                      this player left for it
  *
  * Player 0 is the host. A peer silent for MP_TIMEOUT_MS is dropped. This
- * file keeps winsock away from PsyZ's headers, whose u_long it redefines. */
+ * file keeps winsock away from PsyZ's headers, whose u_long it redefines.
+ *
+ * Shared progress (gems, dragons, eggs, and the per-level kill bitmaps that
+ * keep collected gems and beaten enemies gone): every player counts only what
+ * it collects itself ("own" counters, which only grow) and sends them with
+ * its whole bitmap; the host adds every player's own counters to its save as
+ * it was when the session started, ORs the bitmaps, and sends the result
+ * back. Each player takes the larger of its value and the host's, so a lost
+ * or repeated packet never loses or double-counts anything.
+ *
+ * Levels: the host keeps the group's level. A player that leaves for another
+ * level (a portal, a balloonist, going home) tells it, and every player in
+ * gameplay somewhere else is sent there. */
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -47,7 +62,11 @@ typedef int mp_socket;
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 #define MP_HELLO_MS 500
 #define MP_SEND_EVERY 2 /* VSyncs between state packets: ~30 a second */
-#define MP_PACKET_MAX 1400
+#define MP_PACKET_MAX 2048
+#define MP_PROGRESS_EVERY 15 /* VSyncs between progress packets */
+#define MP_TRAVEL_RETRY_MS 200
+#define MP_TRAVEL_GIVE_UP_MS 3000
+#define MP_MAX_CONTRIBUTORS 64
 
 /* The game's globals (include/globals.h, config/symbol_addrs.txt). */
 #define ADDR_SPYRO_BLOCK 0x80078a58u
@@ -55,8 +74,47 @@ typedef int mp_socket;
 #define ADDR_LEVEL 0x8007596cu
 #define ADDR_SPARX_HEALTH 0x80078bbcu
 #define ADDR_EXTRA_LIVES 0x8007582cu
+#define ADDR_LEVEL_INDEX 0x80075964u   /* 0..35, every per-level table's */
+#define ADDR_NEXT_LEVEL 0x800758b4u    /* g_nNextLevelId */
+#define ADDR_KILL_TABLE 0x80077908u    /* g_anLevelKillBitmapTable[36 * 8] */
+#define ADDR_GEMS 0x80077420u          /* g_anLevelGemsCollected[36] */
+#define ADDR_DRAGONS 0x800772d8u       /* g_anLevelDragonsRescued[36] */
+#define ADDR_EGGS 0x80076fe8u          /* g_anLevelEggsRecovered[18] */
+#define ADDR_VISITED 0x80078e78u       /* g_abLevelVisitedFlag[36] */
+#define ADDR_EXITED 0x8007a6a8u        /* g_abLevelExited[36] */
+#define ADDR_TOTAL_GEMS 0x80075860u    /* g_nTotalTreasureCollected */
+#define ADDR_TOTAL_DRAGONS 0x80075750u /* g_nTotalDragonsRescued */
+#define ADDR_TOTAL_EGGS 0x80075810u    /* g_nTotalEggsRecovered */
 
-enum { PK_HELLO = 1, PK_WELCOME, PK_FULL, PK_STATE, PK_BYE };
+#define GS_GAMEPLAY 0
+#define GS_LEVEL_LOAD 1
+#define GS_TITLE 13
+
+/* The progress counters, one array: gems [0, 36), dragons [36, 72), eggs
+   [72, 90); and the bytes merged by OR: kill bitmaps, then the visited and
+   exited flags. */
+enum {
+  N_LEVELS = 36,
+  C_GEMS = 0,
+  C_DRAGONS = 36,
+  C_EGGS = 72,
+  N_COUNTERS = 90,
+  N_KILL_BYTES = 36 * 8 * 4,
+  F_VISITED = N_KILL_BYTES,
+  F_EXITED = F_VISITED + 36,
+  N_FLAG_BYTES = F_EXITED + 36,
+};
+
+enum {
+  PK_HELLO = 1,
+  PK_WELCOME,
+  PK_FULL,
+  PK_STATE,
+  PK_BYE,
+  PK_PROGRESS,
+  PK_AUTH,
+  PK_TRAVEL
+};
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
 typedef struct Player {
@@ -81,6 +139,30 @@ static int frame_count;
 static int full_refused;
 static Player players[MP_MAX_PLAYERS];
 static char status[128];
+
+/* Shared progress and levels (see the top of the file). */
+typedef struct Contributor {
+  uint32_t key; /* 0 = free */
+  uint16_t own[N_COUNTERS];
+} Contributor;
+
+static uint32_t my_key;           /* this run's contributor key */
+static int adopted;               /* progress is being shared */
+static int32_t seen[N_COUNTERS];  /* counters as last read or written */
+static uint16_t own[N_COUNTERS];  /* what this player collected itself */
+static int prev_gamestate = -1;
+static int group_level;           /* 0 until known */
+static int travel_target;         /* a level this player left for, unconfirmed */
+static uint64_t travel_since_ms, travel_sent_ms;
+/* Host only. */
+static int32_t base[N_COUNTERS];  /* its save when the session started */
+static Contributor contributors[MP_MAX_CONTRIBUTORS];
+static unsigned char merged_flags[N_FLAG_BYTES];
+static int auth_now;              /* send AUTH this frame */
+/* Client only: the latest AUTH. */
+static int have_auth;
+static uint16_t auth_counters[N_COUNTERS];
+static unsigned char auth_flags[N_FLAG_BYTES];
 
 /* --- little helpers ------------------------------------------------------ */
 
@@ -278,6 +360,321 @@ static void read_local(Player *p) {
   memcpy(p->block, psx(ADDR_SPYRO_BLOCK), MP_SPYRO_BLOCK);
 }
 
+/* --- shared progress ----------------------------------------------------- */
+
+static uint32_t counter_addr(int i) {
+  return i < C_DRAGONS  ? ADDR_GEMS + 4u * (uint32_t)i
+         : i < C_EGGS   ? ADDR_DRAGONS + 4u * (uint32_t)(i - C_DRAGONS)
+                        : ADDR_EGGS + 4u * (uint32_t)(i - C_EGGS);
+}
+
+static uint32_t total_addr(int i) {
+  return i < C_DRAGONS ? ADDR_TOTAL_GEMS
+         : i < C_EGGS  ? ADDR_TOTAL_DRAGONS
+                       : ADDR_TOTAL_EGGS;
+}
+
+static void write_int(uint32_t addr, int v) { memcpy(psx(addr), &v, sizeof(v)); }
+
+static void read_flags(unsigned char *f) {
+  memcpy(f, psx(ADDR_KILL_TABLE), N_KILL_BYTES);
+  memcpy(f + F_VISITED, psx(ADDR_VISITED), 36);
+  memcpy(f + F_EXITED, psx(ADDR_EXITED), 36);
+}
+
+/* Sets counter I to V, moving its game-wide total by the same amount. */
+static void set_counter(int i, int v) {
+  int cur = read_int(counter_addr(i));
+
+  if (v != cur) {
+    write_int(counter_addr(i), v);
+    write_int(total_addr(i), read_int(total_addr(i)) + (v - cur));
+  }
+  seen[i] = v;
+}
+
+/* ORs F into the game's bitmaps and flags (EXACT: copies them, but still only
+   adds to the level being played). Another player's pickups in the level
+   this one is in leave it at once. */
+static void apply_flags(const unsigned char *f, int exact) {
+  unsigned char *kill = psx(ADDR_KILL_TABLE);
+  unsigned char *visited = psx(ADDR_VISITED), *exited = psx(ADDR_EXITED);
+  int row = read_int(ADDR_LEVEL_INDEX);
+  /* The level being played only takes bits while it runs, so each one's gem
+     can leave at once (mid-load, its actors are not there yet). */
+  int live = read_int(ADDR_GAMESTATE) == GS_GAMEPLAY;
+
+  for (int w = 0; w < N_KILL_BYTES / 4; w++) {
+    uint32_t cur, add, next;
+
+    if (w / 8 == row && !live) {
+      continue;
+    }
+
+    memcpy(&cur, kill + 4 * w, 4);
+    memcpy(&add, f + 4 * w, 4);
+    next = exact && w / 8 != row ? add : cur | add;
+    if (next == cur) {
+      continue;
+    }
+    memcpy(kill + 4 * w, &next, 4);
+    if (w / 8 == row) {
+      for (int b = 0; b < 32; b++) {
+        if ((next & ~cur) >> b & 1 &&
+            w2c_spyro_native_mp_despawn(native_instance(),
+                                        (u32)((w % 8) * 32 + b)) != 0) {
+          printf("mp: gem %d taken by another player\n", (w % 8) * 32 + b);
+        }
+      }
+    }
+  }
+  for (int i = 0; i < 36; i++) {
+    visited[i] = exact ? f[F_VISITED + i] : (visited[i] | f[F_VISITED + i]);
+    exited[i] = exact ? f[F_EXITED + i] : (exited[i] | f[F_EXITED + i]);
+  }
+}
+
+/* Counts what this player collected since the last look into own[]. */
+static void track_own(void) {
+  for (int i = 0; i < N_COUNTERS; i++) {
+    int cur = read_int(counter_addr(i));
+
+    if (cur > seen[i]) {
+      own[i] = (uint16_t)(own[i] + (cur - seen[i]));
+      printf("mp: +%d %s in level slot %d\n", cur - seen[i],
+             i < C_DRAGONS ? "gems" : i < C_EGGS ? "dragons" : "eggs",
+             i < C_DRAGONS ? i : i < C_EGGS ? i - C_DRAGONS : i - C_EGGS);
+    }
+    seen[i] = cur; /* a drop (a save loaded) is not anybody's pickup */
+  }
+}
+
+static int valid_level(int level) {
+  return level / 10 >= 1 && level / 10 <= 6 && level % 10 <= 5;
+}
+
+/* The game is in a level, or between levels: not the title screen, where a
+   new game or a loaded save rewrites everything, nor the boot before it
+   (gamestate 0, level 0). */
+static int in_game(int gs) {
+  return gs != GS_TITLE && gs >= 0 && gs <= 15 &&
+         valid_level(read_int(ADDR_LEVEL));
+}
+
+static Contributor *contributor(uint32_t key) {
+  Contributor *free_slot = NULL;
+
+  for (int i = 0; i < MP_MAX_CONTRIBUTORS; i++) {
+    if (contributors[i].key == key) {
+      return &contributors[i];
+    }
+    if (contributors[i].key == 0 && free_slot == NULL) {
+      free_slot = &contributors[i];
+    }
+  }
+  if (free_slot != NULL) {
+    memset(free_slot, 0, sizeof(*free_slot));
+    free_slot->key = key;
+  }
+  return free_slot;
+}
+
+/* Host: the group's counters, its save plus everybody's pickups. */
+static void host_totals(uint16_t *t) {
+  for (int i = 0; i < N_COUNTERS; i++) {
+    int v = base[i];
+
+    for (int k = 0; k < MP_MAX_CONTRIBUTORS; k++) {
+      if (contributors[k].key != 0) {
+        v += contributors[k].own[i];
+      }
+    }
+    t[i] = (uint16_t)(v < 0 ? 0 : v > 0xffff ? 0xffff : v);
+  }
+}
+
+/* Counters then the coded flags, after the header and FIRST bytes. */
+static int put_progress(unsigned char *buf, int o, const uint16_t *counters,
+                        const unsigned char *flags) {
+  int n;
+  uint16_t len;
+
+  memcpy(buf + o, counters, 2 * N_COUNTERS);
+  o += 2 * N_COUNTERS;
+  n = rle_encode(flags, N_FLAG_BYTES, buf + o + 2, MP_PACKET_MAX - o - 2);
+  if (n < 0) {
+    return -1;
+  }
+  len = (uint16_t)n;
+  memcpy(buf + o, &len, 2);
+  return o + 2 + n;
+}
+
+static int get_progress(const unsigned char *buf, int len, int o,
+                        uint16_t *counters, unsigned char *flags) {
+  uint16_t flen;
+
+  if (len < o + 2 * N_COUNTERS + 2) {
+    return 0;
+  }
+  memcpy(counters, buf + o, 2 * N_COUNTERS);
+  o += 2 * N_COUNTERS;
+  memcpy(&flen, buf + o, 2);
+  o += 2;
+  return o + flen == len && rle_decode(buf + o, flen, flags, N_FLAG_BYTES);
+}
+
+static void send_auth_to(const struct sockaddr_in *to) {
+  unsigned char buf[MP_PACKET_MAX];
+  uint16_t t[N_COUNTERS];
+  int16_t gl = (int16_t)group_level;
+  int o = put_header(buf, PK_AUTH);
+
+  memcpy(buf + o, &gl, 2);
+  o += 2;
+  host_totals(t);
+  o = put_progress(buf, o, t, merged_flags);
+  if (o > 0) {
+    send_to(to, buf, o);
+  }
+}
+
+/* Host, each frame once the session's progress exists. */
+static void host_progress(int gs) {
+  uint16_t t[N_COUNTERS];
+  unsigned char f[N_FLAG_BYTES];
+  Contributor *me;
+
+  if (!adopted) {
+    if (gs != GS_GAMEPLAY || !in_game(gs)) {
+      return;
+    }
+    /* The session starts from the host's save as it is now. */
+    for (int i = 0; i < N_COUNTERS; i++) {
+      base[i] = seen[i] = read_int(counter_addr(i));
+    }
+    memset(own, 0, sizeof(own));
+    memset(contributors, 0, sizeof(contributors));
+    read_flags(merged_flags);
+    group_level = read_int(ADDR_LEVEL);
+    adopted = 1;
+    auth_now = 1;
+    printf("mp: sharing progress, group in level %d\n", group_level);
+  }
+  if (!in_game(gs)) {
+    return;
+  }
+  track_own();
+  me = contributor(my_key);
+  if (me != NULL) {
+    memcpy(me->own, own, sizeof(own));
+  }
+  read_flags(f);
+  for (int i = 0; i < N_FLAG_BYTES; i++) {
+    merged_flags[i] |= f[i];
+  }
+  host_totals(t);
+  for (int i = 0; i < N_COUNTERS; i++) {
+    if (t[i] > read_int(counter_addr(i))) {
+      set_counter(i, t[i]);
+    }
+  }
+  apply_flags(merged_flags, 0);
+  if (auth_now || frame_count % MP_PROGRESS_EVERY == 0) {
+    for (int i = 1; i < MP_MAX_PLAYERS; i++) {
+      if (players[i].used) {
+        send_auth_to(&players[i].addr);
+      }
+    }
+    auth_now = 0;
+  }
+}
+
+/* Client, each frame. */
+static void client_progress(int gs) {
+  unsigned char buf[MP_PACKET_MAX];
+  unsigned char f[N_FLAG_BYTES];
+  int o;
+
+  if (!in_game(gs) || !have_auth) {
+    return;
+  }
+  if (!adopted) {
+    if (gs != GS_GAMEPLAY) {
+      return;
+    }
+    /* Joining takes the host's progress in place of this player's own. */
+    for (int i = 0; i < N_COUNTERS; i++) {
+      set_counter(i, auth_counters[i]);
+    }
+    apply_flags(auth_flags, 1);
+    memset(own, 0, sizeof(own));
+    adopted = 1;
+    printf("mp: took the host's progress\n");
+  }
+  track_own();
+  for (int i = 0; i < N_COUNTERS; i++) {
+    if (auth_counters[i] > read_int(counter_addr(i))) {
+      set_counter(i, auth_counters[i]);
+    }
+  }
+  apply_flags(auth_flags, 0);
+  if (frame_count % MP_PROGRESS_EVERY == 0) {
+    o = put_header(buf, PK_PROGRESS);
+    memcpy(buf + o, &my_key, 4);
+    o += 4;
+    read_flags(f);
+    o = put_progress(buf, o, own, f);
+    if (o > 0) {
+      send_to(&host_addr, buf, o);
+    }
+  }
+}
+
+/* Both: notices this player leaving for another level, and sends it to the
+   group's when it is somewhere else. */
+static void travel(int gs) {
+  uint64_t now = now_ms();
+  int active = read_int(ADDR_LEVEL), next = read_int(ADDR_NEXT_LEVEL);
+
+  if (!adopted) {
+    prev_gamestate = gs;
+    return;
+  }
+  if (gs == GS_LEVEL_LOAD && prev_gamestate != GS_LEVEL_LOAD &&
+      next != active && valid_level(next) && next != group_level) {
+    printf("mp: leaving for level %d\n", next);
+    if (mode == MODE_HOST) {
+      group_level = next;
+      auth_now = 1;
+    } else {
+      travel_target = next;
+      travel_since_ms = now;
+      travel_sent_ms = 0;
+    }
+  }
+  prev_gamestate = gs;
+  if (travel_target != 0) {
+    if (group_level == travel_target ||
+        now - travel_since_ms > MP_TRAVEL_GIVE_UP_MS) {
+      travel_target = 0;
+    } else if (now - travel_sent_ms >= MP_TRAVEL_RETRY_MS) {
+      unsigned char buf[16];
+      int16_t lv = (int16_t)travel_target;
+      int o = put_header(buf, PK_TRAVEL);
+
+      memcpy(buf + o, &lv, 2);
+      send_to(&host_addr, buf, o + 2);
+      travel_sent_ms = now;
+    }
+    return; /* not sent back while the host hasn't heard */
+  }
+  if (gs == GS_GAMEPLAY && valid_level(group_level) && active != group_level &&
+      w2c_spyro_native_warp(native_instance(), (u32)group_level) != 0) {
+    printf("mp: following the group to level %d\n", group_level);
+  }
+}
+
 /* --- host ---------------------------------------------------------------- */
 
 static int find_client(const struct sockaddr_in *from) {
@@ -325,6 +722,9 @@ static void host_packet(const unsigned char *buf, int len,
     o = put_header(out, PK_WELCOME);
     out[o++] = (unsigned char)id;
     send_to(from, out, o);
+    if (adopted) {
+      send_auth_to(from);
+    }
     break;
   case PK_STATE: {
     Player in;
@@ -340,6 +740,41 @@ static void host_packet(const unsigned char *buf, int len,
         send_to(&players[i].addr, buf, len);
       }
     }
+    break;
+  }
+  case PK_PROGRESS: {
+    uint32_t key;
+    uint16_t c[N_COUNTERS];
+    static unsigned char f[N_FLAG_BYTES];
+    Contributor *k;
+
+    if (id < 0 || !adopted || len < 10 ||
+        (memcpy(&key, buf + 6, 4), !get_progress(buf, len, 10, c, f)) ||
+        key == 0 || (k = contributor(key)) == NULL) {
+      return;
+    }
+    for (int i = 0; i < N_COUNTERS; i++) {
+      if (c[i] > k->own[i]) {
+        k->own[i] = c[i];
+      }
+    }
+    for (int i = 0; i < N_FLAG_BYTES; i++) {
+      merged_flags[i] |= f[i];
+    }
+    break;
+  }
+  case PK_TRAVEL: {
+    int16_t lv;
+
+    if (id < 0 || !adopted || len < 8) {
+      return;
+    }
+    memcpy(&lv, buf + 6, 2);
+    if (valid_level(lv) && lv != group_level) {
+      printf("mp: %s leads the group to level %d\n", players[id].name, lv);
+      group_level = lv;
+    }
+    auth_now = 1; /* also the answer when it was already the group's */
     break;
   }
   case PK_BYE:
@@ -388,6 +823,21 @@ static void client_packet(const unsigned char *buf, int len,
 
     if (id >= 0 && id != my_id) {
       store_state(id, &in, seq);
+    }
+    break;
+  }
+  case PK_AUTH: {
+    int16_t gl;
+
+    if (len >= 8) {
+      memcpy(&gl, buf + 6, 2);
+      if (get_progress(buf, len, 8, auth_counters, auth_flags)) {
+        have_auth = 1;
+        if (gl != group_level) {
+          group_level = gl;
+          printf("mp: group level %d\n", group_level);
+        }
+      }
     }
     break;
   }
@@ -448,6 +898,8 @@ void mp_init(int m, const char *address, int port, const char *name) {
     }
   }
   set_name(my_name, name);
+  my_key = (uint32_t)SDL_GetPerformanceCounter() ^ (uint32_t)(uintptr_t)&my_key;
+  my_key = my_key * 2654435761u | 1u;
   sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (sock == MP_BAD_SOCKET) {
     fprintf(stderr, "mp: no UDP socket\n");
@@ -541,6 +993,7 @@ void mp_frame(void) {
       printf("mp: lost the host\n");
       my_id = -1;
       memset(players, 0, sizeof(players));
+      have_auth = 0; /* keep adopted: the progress stays, re-sent on return */
     }
     if (my_id < 0 && now - last_hello_ms >= MP_HELLO_MS) {
       int o = put_header(buf, PK_HELLO);
@@ -551,6 +1004,32 @@ void mp_frame(void) {
     }
   }
 
+  if (my_id >= 0) {
+    int gs = read_int(ADDR_GAMESTATE);
+    static int test_pickup = -1; /* SPYROMP_TEST_PICKUP: the VSync to pick up at */
+
+    if (test_pickup < 0) {
+      const char *v = getenv("SPYROMP_TEST_PICKUP");
+
+      test_pickup = v != NULL ? atoi(v) : 0;
+    }
+    if (test_pickup > 0 && native_frames_run() >= test_pickup && gs == GS_GAMEPLAY) {
+      printf("mp: test pickup of gem %d\n",
+             (int)w2c_spyro_native_mp_test_pickup(native_instance()));
+      test_pickup = 0;
+    }
+
+    if (gs == GS_TITLE && adopted) {
+      adopted = 0; /* a new game or another save: start sharing again */
+      printf("mp: back on the title screen\n");
+    }
+    if (mode == MODE_HOST) {
+      host_progress(gs);
+    } else {
+      client_progress(gs);
+    }
+    travel(gs);
+  }
   if (my_id >= 0) {
     read_local(&players[my_id]);
     players[my_id].last_ms = now;
