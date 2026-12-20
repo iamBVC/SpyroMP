@@ -1,0 +1,1 @@
+.\build\win64\spyro.exe --join 127.0.0.1 --name Amico --set debug.start.level=10

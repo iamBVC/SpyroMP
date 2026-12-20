@@ -1,0 +1,1 @@
+.\build\win64\spyro.exe --host --name Brian --set debug.start.level=10
