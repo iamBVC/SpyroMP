@@ -1,4 +1,8 @@
 #include "actor.h"
+#ifdef __psyz
+void MpAfterActorsUpdate(void); /* src/native/game/mp/actors.c */
+void MpAfterSpyroTick(void);
+#endif
 #include "actor_cutscene.h"
 #include "actor_states.h"
 #include "actor_type.h"
@@ -2542,12 +2546,18 @@ void GamestateUpdate(void) {
 
     TickWorldChunkAnimations(g_nFrameStep);
     g_pfnLevelUpdateActors();
+#ifdef __psyz
+    MpAfterActorsUpdate(); /* src/native/game/mp/actors.c */
+#endif
 
     if (g_nGamestate == GS_SAVE_MENU || g_nGamestate == GS_ACTOR_CUTSCENE ||
         g_nGamestate == GS_FLIGHT_RESULTS || g_nGamestate == GS_LEVEL_LOAD) {
       return;
     }
     TickSpyroGameplayFrame();
+#ifdef __psyz
+    MpAfterSpyroTick();
+#endif
     if (g_nGamestate == GS_RESPAWN || g_nGamestate == GS_GAME_OVER ||
         g_nGamestate == GS_FLIGHT_RESULTS || g_nGamestate == GS_LEVEL_LOAD) {
       return;

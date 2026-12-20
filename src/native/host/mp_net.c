@@ -13,6 +13,10 @@
  *   PROGRESS c->h  key u32, own counters u16[90], len u16, flags (coded)
  *   AUTH     h->c  group level i16, counters u16[90], len u16, flags (coded)
  *   TRAVEL   c->h  level i16                      this player left for it
+ *   ACTORS   both  id u8, level i16, n u8, n x 56-byte actor records
+ *   EVENTS   both  id u8, level i16, n u8, n x (eid u16, kind u8, idx u8,
+ *                  bits u32): hits and dropped-gem pickups, each sent for
+ *                  MP_EVENT_RESEND_MS in every packet, applied once
  *
  * Player 0 is the host. A peer silent for MP_TIMEOUT_MS is dropped. This
  * file keeps winsock away from PsyZ's headers, whose u_long it redefines.
@@ -67,6 +71,9 @@ typedef int mp_socket;
 #define MP_TRAVEL_RETRY_MS 200
 #define MP_TRAVEL_GIVE_UP_MS 3000
 #define MP_MAX_CONTRIBUTORS 64
+#define MP_EVENT_RESEND_MS 300
+#define MP_ACTOR_FRESH 15   /* VSyncs a remote actor record is applied for */
+#define MP_ACTOR_REFRESH 30 /* VSyncs before an unchanged owned actor is resent */
 
 /* The game's globals (include/globals.h, config/symbol_addrs.txt). */
 #define ADDR_SPYRO_BLOCK 0x80078a58u
@@ -85,6 +92,17 @@ typedef int mp_socket;
 #define ADDR_TOTAL_GEMS 0x80075860u    /* g_nTotalTreasureCollected */
 #define ADDR_TOTAL_DRAGONS 0x80075750u /* g_nTotalDragonsRescued */
 #define ADDR_TOTAL_EGGS 0x80075810u    /* g_nTotalEggsRecovered */
+#define ADDR_ACTOR_LIST 0x80075828u    /* g_pActorListBase */
+#define ADDR_ACTOR_DYN 0x80075890u     /* g_pActorPoolDynBase */
+
+/* Actor records (include/actor_type.h). */
+#define ACTOR_SIZE 0x58
+#define ACTOR_TYPE_GEM_1 0x53
+#define ACTOR_TYPE_GEM_25 0x57
+#define ACTOR_MODE_DORMANT 0x80
+#define ACTOR_MODE_END 0xFF
+#define MP_MAX_ACTORS 256
+#define MP_ACTOR_REC 56 /* src/native/game/mp/actors.c MpActorRec */
 
 #define GS_GAMEPLAY 0
 #define GS_LEVEL_LOAD 1
@@ -113,7 +131,9 @@ enum {
   PK_BYE,
   PK_PROGRESS,
   PK_AUTH,
-  PK_TRAVEL
+  PK_TRAVEL,
+  PK_ACTORS,
+  PK_EVENTS
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -159,6 +179,28 @@ static int32_t base[N_COUNTERS];  /* its save when the session started */
 static Contributor contributors[MP_MAX_CONTRIBUTORS];
 static unsigned char merged_flags[N_FLAG_BYTES];
 static int auth_now;              /* send AUTH this frame */
+/* Actors (see src/native/game/mp/actors.c). */
+static int actor_level = -1;                /* the level these are for */
+static signed char owner[MP_MAX_ACTORS];    /* player id, -1 none */
+static unsigned char sent[MP_MAX_ACTORS][MP_ACTOR_REC];
+static int sent_frame[MP_MAX_ACTORS];
+static unsigned char remote[MP_MAX_ACTORS][MP_ACTOR_REC];
+static int remote_frame[MP_MAX_ACTORS];     /* frame_count when it came, 0 none */
+static int actor_cursor;                    /* mp_actor_in's position */
+enum { EV_HIT = 1, EV_PICKUP = 2 };
+typedef struct MpEvent {
+  uint16_t eid;
+  unsigned char kind, idx;
+  uint32_t bits;
+  uint64_t ms; /* when it was made */
+} MpEvent;
+static MpEvent out_events[32];
+static int n_out_events;
+static uint16_t next_eid = 1;
+static uint16_t last_eid[MP_MAX_PLAYERS]; /* the newest applied, per sender */
+static int hits_in[64][2], n_hits_in;
+static int pickups_in[64], n_pickups_in;
+
 /* Name tags: where each remote dragon was last drawn. */
 static struct {
   int frame; /* native_frames_run() then; 0 = never */
@@ -680,6 +722,351 @@ static void travel(int gs) {
   }
 }
 
+/* --- actors -------------------------------------------------------------- */
+
+static uint32_t actor_addr(int i) {
+  return (uint32_t)read_int(ADDR_ACTOR_LIST) + (uint32_t)(i * ACTOR_SIZE);
+}
+
+/* The loaded actors: up to the pool's end mark or its spawned part. */
+static int actor_count(void) {
+  uint32_t base = (uint32_t)read_int(ADDR_ACTOR_LIST);
+  uint32_t dyn = (uint32_t)read_int(ADDR_ACTOR_DYN);
+  int n = 0;
+
+  if (base < 0x80000000u || base >= 0x80200000u || dyn < base ||
+      dyn >= 0x80200000u) {
+    return 0;
+  }
+  while (n < MP_MAX_ACTORS && base + (uint32_t)(n * ACTOR_SIZE) < dyn &&
+         psx(base + (uint32_t)(n * ACTOR_SIZE))[0x48] != ACTOR_MODE_END) {
+    n++;
+  }
+  return n;
+}
+
+static void build_actor_rec(int i, unsigned char *r) {
+  const unsigned char *a = psx(actor_addr(i));
+
+  memset(r, 0, MP_ACTOR_REC);
+  r[0] = (unsigned char)i;
+  memcpy(r + 2, a + 0x36, 2);  /* type */
+  memcpy(r + 4, a + 0x0C, 12); /* pos */
+  memcpy(r + 16, a + 0x20, 20); /* mtx */
+  memcpy(r + 36, a + 0x1C, 4); /* groundCode */
+  memcpy(r + 40, a + 0x4C, 4); /* tint */
+  memcpy(r + 44, a + 0x44, 3); /* rotX..rotZ */
+  r[47] = a[0x57];             /* scale */
+  memcpy(r + 48, a + 0x3C, 7); /* anim .. animFlags */
+}
+
+static void actor_reset(int level) {
+  actor_level = level;
+  memset(owner, -1, sizeof(owner));
+  memset(sent_frame, 0, sizeof(sent_frame));
+  memset(remote_frame, 0, sizeof(remote_frame));
+  n_hits_in = n_pickups_in = 0;
+}
+
+/* Who runs each actor: the player in this level nearest to it, kept while
+   another is not clearly nearer, so it does not flip back and forth. */
+static void update_owners(int n) {
+  double px[MP_MAX_PLAYERS], py[MP_MAX_PLAYERS], pz[MP_MAX_PLAYERS];
+  int ids[MP_MAX_PLAYERS], np = 0, level = read_int(ADDR_LEVEL);
+
+  for (int p = 0; p < MP_MAX_PLAYERS; p++) {
+    const Player *pl = &players[p];
+    int pos[3];
+
+    if (!pl->used || !pl->have_state || pl->level != level ||
+        pl->gamestate != GS_GAMEPLAY ||
+        (p != my_id && now_ms() - pl->last_ms > MP_STALE_MS)) {
+      continue;
+    }
+    memcpy(pos, pl->block, sizeof(pos));
+    px[np] = pos[0];
+    py[np] = pos[1];
+    pz[np] = pos[2];
+    ids[np++] = p;
+  }
+  for (int i = 0; i < n; i++) {
+    const unsigned char *a = psx(actor_addr(i));
+    int ax, ay, az, best = -1, cur = -1;
+    double best_d = 0, cur_d = 0;
+    short type;
+
+    int16_t cell;
+
+    memcpy(&type, a + 0x36, 2);
+    memcpy(&cell, a + 0x34, 2);
+    /* Not gems (shared progress has those), nor helpers nobody sees or
+       touches (out of the grid, cull radius 0), such as the ones that ride
+       along with each player's own dragon. */
+    if (a[0x48] >= ACTOR_MODE_DORMANT ||
+        (type >= ACTOR_TYPE_GEM_1 && type <= ACTOR_TYPE_GEM_25) ||
+        (cell < 0 && a[0x50] == 0)) {
+      owner[i] = -1;
+      continue;
+    }
+    memcpy(&ax, a + 0x0C, 4);
+    memcpy(&ay, a + 0x10, 4);
+    memcpy(&az, a + 0x14, 4);
+    for (int k = 0; k < np; k++) {
+      double dx = px[k] - ax, dy = py[k] - ay, dz = pz[k] - az;
+      double d = dx * dx + dy * dy + dz * dz;
+
+      if (best < 0 || d < best_d) {
+        best = ids[k];
+        best_d = d;
+      }
+      if (ids[k] == owner[i]) {
+        cur = ids[k];
+        cur_d = d;
+      }
+    }
+    /* 1.5^2: the nearest takes over once 1.5 times nearer. */
+    owner[i] = (signed char)(cur >= 0 && cur_d < best_d * 2.25 ? cur : best);
+  }
+}
+
+static void send_all(const unsigned char *buf, int len) {
+  if (mode == MODE_HOST) {
+    for (int i = 1; i < MP_MAX_PLAYERS; i++) {
+      if (players[i].used) {
+        send_to(&players[i].addr, buf, len);
+      }
+    }
+  } else {
+    send_to(&host_addr, buf, len);
+  }
+}
+
+/* The host passes a client's actor or event packet on to the others. */
+static void relay(int from_id, const unsigned char *buf, int len) {
+  for (int i = 1; i < MP_MAX_PLAYERS; i++) {
+    if (i != from_id && players[i].used) {
+      send_to(&players[i].addr, buf, len);
+    }
+  }
+}
+
+static int packet_level_ok(const unsigned char *buf, int len) {
+  int16_t lv;
+
+  if (len < 10) {
+    return 0;
+  }
+  memcpy(&lv, buf + 7, 2);
+  return lv == read_int(ADDR_LEVEL) && lv == actor_level &&
+         read_int(ADDR_GAMESTATE) == GS_GAMEPLAY;
+}
+
+static void take_actors(const unsigned char *buf, int len) {
+  int n, sender = buf[6];
+
+  if (!packet_level_ok(buf, len) || sender == my_id) {
+    return;
+  }
+  n = buf[9];
+  if (len != 10 + n * MP_ACTOR_REC) {
+    return;
+  }
+  for (int k = 0; k < n; k++) {
+    const unsigned char *r = buf + 10 + k * MP_ACTOR_REC;
+
+    /* Not one this game runs itself. */
+    if (owner[r[0]] != my_id) {
+      memcpy(remote[r[0]], r, MP_ACTOR_REC);
+      remote_frame[r[0]] = frame_count;
+    }
+  }
+}
+
+static void take_events(const unsigned char *buf, int len) {
+  int n, sender = buf[6];
+
+  if (!packet_level_ok(buf, len) || sender == my_id ||
+      sender >= MP_MAX_PLAYERS) {
+    return;
+  }
+  n = buf[9];
+  if (len != 10 + n * 8) {
+    return;
+  }
+  for (int k = 0; k < n; k++) {
+    const unsigned char *e = buf + 10 + k * 8;
+    uint16_t eid;
+    uint32_t bits;
+
+    memcpy(&eid, e, 2);
+    memcpy(&bits, e + 4, 4);
+    if ((int16_t)(eid - last_eid[sender]) <= 0) {
+      continue; /* applied already */
+    }
+    last_eid[sender] = eid;
+    if (e[2] == EV_HIT && n_hits_in < 64) {
+      printf("mp: %s hit actor %d\n", players[sender].name, e[3]);
+      hits_in[n_hits_in][0] = e[3];
+      hits_in[n_hits_in][1] = (int)bits;
+      n_hits_in++;
+    } else if (e[2] == EV_PICKUP && n_pickups_in < 64) {
+      printf("mp: %s picked up a gem dropped by actor %d\n",
+             players[sender].name, e[3]);
+      pickups_in[n_pickups_in++] = e[3];
+    }
+  }
+}
+
+static void add_event(int kind, int idx, uint32_t bits) {
+  MpEvent *e;
+
+  if (n_out_events == 32) {
+    memmove(out_events, out_events + 1, sizeof(out_events[0]) * 31);
+    n_out_events--;
+  }
+  e = &out_events[n_out_events++];
+  e->eid = next_eid++;
+  e->kind = (unsigned char)kind;
+  e->idx = (unsigned char)idx;
+  e->bits = bits;
+  e->ms = now_ms();
+}
+
+/* Each frame in gameplay: owners, then this game's actors and events out. */
+static void actors_frame(int gs) {
+  unsigned char buf[MP_PACKET_MAX];
+  int level = read_int(ADDR_LEVEL), n, o, count;
+  int16_t lv = (int16_t)level;
+  uint64_t now = now_ms();
+
+  if (level != actor_level) {
+    actor_reset(level);
+  }
+  if (gs != GS_GAMEPLAY || !valid_level(level)) {
+    return;
+  }
+  n = actor_count();
+  update_owners(n);
+
+  /* This game's events, each resent for a while. */
+  while (n_out_events > 0 && now - out_events[0].ms > MP_EVENT_RESEND_MS) {
+    memmove(out_events, out_events + 1, sizeof(out_events[0]) * 31);
+    n_out_events--;
+  }
+  if (n_out_events > 0) {
+    o = put_header(buf, PK_EVENTS);
+    buf[o++] = (unsigned char)my_id;
+    memcpy(buf + o, &lv, 2);
+    o += 2;
+    buf[o++] = (unsigned char)n_out_events;
+    for (int k = 0; k < n_out_events; k++) {
+      memcpy(buf + o, &out_events[k].eid, 2);
+      buf[o + 2] = out_events[k].kind;
+      buf[o + 3] = out_events[k].idx;
+      memcpy(buf + o + 4, &out_events[k].bits, 4);
+      o += 8;
+    }
+    send_all(buf, o);
+  }
+
+  /* The actors this game runs that changed (or not resent for a while). */
+  if (frame_count % MP_SEND_EVERY != 0) {
+    return;
+  }
+  o = 0;
+  count = 0;
+  for (int i = 0; i <= n; i++) {
+    unsigned char r[MP_ACTOR_REC];
+    int flush = i == n || count == (MP_PACKET_MAX - 16) / MP_ACTOR_REC;
+
+    if (flush && count > 0) {
+      buf[9] = (unsigned char)count;
+      send_all(buf, o);
+      count = 0;
+    }
+    if (i == n) {
+      break;
+    }
+    if (owner[i] != my_id) {
+      continue;
+    }
+    build_actor_rec(i, r);
+    if (sent_frame[i] != 0 && memcmp(r, sent[i], MP_ACTOR_REC) == 0 &&
+        frame_count - sent_frame[i] < MP_ACTOR_REFRESH) {
+      continue;
+    }
+    if (count == 0) {
+      o = put_header(buf, PK_ACTORS);
+      buf[o++] = (unsigned char)my_id;
+      memcpy(buf + o, &lv, 2);
+      o += 2;
+      o++; /* count, at 9 */
+    }
+    memcpy(buf + o, r, MP_ACTOR_REC);
+    o += MP_ACTOR_REC;
+    memcpy(sent[i], r, MP_ACTOR_REC);
+    sent_frame[i] = frame_count;
+    count++;
+  }
+}
+
+int mp_actor_in(void *dst, int max) {
+  int k = 0;
+
+  if (actor_level != read_int(ADDR_LEVEL)) {
+    return 0;
+  }
+  /* The latest record of each actor another player runs, every frame while
+     it is fresh; the game asks again until a short batch. */
+  while (actor_cursor < MP_MAX_ACTORS && k < max) {
+    int i = actor_cursor++;
+
+    if (remote_frame[i] != 0 && owner[i] != my_id &&
+        frame_count - remote_frame[i] <= MP_ACTOR_FRESH) {
+      memcpy((unsigned char *)dst + k * MP_ACTOR_REC, remote[i], MP_ACTOR_REC);
+      k++;
+    }
+  }
+  if (k < max) {
+    actor_cursor = 0;
+  }
+  return k;
+}
+
+void mp_hit_out(int idx, int bits) {
+  if (mode != MODE_OFF && my_id >= 0) {
+    printf("mp: hit actor %d (0x%x)\n", idx, bits);
+    add_event(EV_HIT, idx, (uint32_t)bits);
+  }
+}
+
+int mp_hits_in(int *dst, int max) {
+  int n = n_hits_in < max ? n_hits_in : max;
+
+  for (int i = 0; i < n; i++) {
+    dst[2 * i] = hits_in[i][0];
+    dst[2 * i + 1] = hits_in[i][1];
+  }
+  memmove(hits_in, hits_in + n, sizeof(hits_in[0]) * (size_t)(n_hits_in - n));
+  n_hits_in -= n;
+  return n;
+}
+
+void mp_pickup_out(int pool_index) {
+  if (mode != MODE_OFF && my_id >= 0) {
+    add_event(EV_PICKUP, pool_index, 0);
+  }
+}
+
+int mp_pickups_in(int *dst, int max) {
+  int n = n_pickups_in < max ? n_pickups_in : max;
+
+  memcpy(dst, pickups_in, sizeof(int) * (size_t)n);
+  memmove(pickups_in, pickups_in + n, sizeof(int) * (size_t)(n_pickups_in - n));
+  n_pickups_in -= n;
+  return n;
+}
+
 /* --- host ---------------------------------------------------------------- */
 
 static int find_client(const struct sockaddr_in *from) {
@@ -747,6 +1134,18 @@ static void host_packet(const unsigned char *buf, int len,
     }
     break;
   }
+  case PK_ACTORS:
+  case PK_EVENTS:
+    if (id < 0 || len < 10 || buf[6] != id) {
+      return;
+    }
+    relay(id, buf, len);
+    if (buf[5] == PK_ACTORS) {
+      take_actors(buf, len);
+    } else {
+      take_events(buf, len);
+    }
+    break;
   case PK_PROGRESS: {
     uint32_t key;
     uint16_t c[N_COUNTERS];
@@ -831,6 +1230,16 @@ static void client_packet(const unsigned char *buf, int len,
     }
     break;
   }
+  case PK_ACTORS:
+    if (len >= 10) {
+      take_actors(buf, len);
+    }
+    break;
+  case PK_EVENTS:
+    if (len >= 10) {
+      take_events(buf, len);
+    }
+    break;
   case PK_AUTH: {
     int16_t gl;
 
@@ -1034,6 +1443,7 @@ void mp_frame(void) {
       client_progress(gs);
     }
     travel(gs);
+    actors_frame(gs);
   }
   if (my_id >= 0) {
     read_local(&players[my_id]);

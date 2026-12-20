@@ -58,6 +58,16 @@ typedef struct MpTag {
 /* The name tags of the dragons drawn in the latest frame. */
 int mp_tags(MpTag *out, int max);
 
+/* Actors (src/native/game/mp/actors.c): records of the actors other players
+   run (56 bytes each) into DST, up to MAX; the game calls until it gets
+   fewer. Hits this player's dragon landed, and the other players' hits as
+   (index, bits) pairs. Gems an enemy dropped, by its pool index. */
+int mp_actor_in(void *dst, int max);
+void mp_hit_out(int idx, int bits);
+int mp_hits_in(int *dst, int max);
+void mp_pickup_out(int pool_index);
+int mp_pickups_in(int *dst, int max);
+
 /* For the player list: one line of status, and the players in id order. */
 const char *mp_status(void);
 int mp_players(MpPlayerInfo *out, int max);

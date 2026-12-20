@@ -289,6 +289,36 @@ void w2c_host_mp_tag(struct w2c_host *h, u32 slot, u32 x, u32 y, u32 depth) {
   mp_set_tag((int)slot, (int)x, (int)y, (int)depth);
 }
 
+u32 w2c_host_mp_active(struct w2c_host *h) {
+  (void)h;
+  return (u32)mp_active();
+}
+
+u32 w2c_host_mp_actor_in(struct w2c_host *h, u32 buf, u32 max) {
+  (void)h;
+  return (u32)mp_actor_in(PTR(buf), (int)max);
+}
+
+void w2c_host_mp_hit_out(struct w2c_host *h, u32 idx, u32 bits) {
+  (void)h;
+  mp_hit_out((int)idx, (int)bits);
+}
+
+u32 w2c_host_mp_hits_in(struct w2c_host *h, u32 buf, u32 max) {
+  (void)h;
+  return (u32)mp_hits_in((int *)PTR(buf), (int)max);
+}
+
+void w2c_host_mp_pickup_out(struct w2c_host *h, u32 pool_index) {
+  (void)h;
+  mp_pickup_out((int)pool_index);
+}
+
+u32 w2c_host_mp_pickups_in(struct w2c_host *h, u32 buf, u32 max) {
+  (void)h;
+  return (u32)mp_pickups_in((int *)PTR(buf), (int)max);
+}
+
 u32 w2c_host_mp_max_players(struct w2c_host *h) {
   (void)h;
   return MP_MAX_PLAYERS;

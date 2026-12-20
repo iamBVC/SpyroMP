@@ -1,4 +1,7 @@
 #include "actor.h"
+#ifdef __psyz
+void MpOnPickup(struct Actor *a); /* src/native/game/mp/actors.c */
+#endif
 #include "actor_type.h"
 #include "emit_record.h"
 #include "funcs.h"
@@ -351,6 +354,9 @@ void CollectPickupActor(Actor *actor) {
   short kind;
   int pad[4];
 
+#ifdef __psyz
+  MpOnPickup(actor); /* src/native/game/mp/actors.c */
+#endif
   g_abGemTallyIconUvTable[g_nGemTallyIconCount & 0x1F] = actor->type;
   g_nGemTallyIconCount += 1;
   if (actor == g_pLockedChestReward) {
