@@ -1,0 +1,9 @@
+// Function boundaries for the level_28_dream_weavers_jacques overlay.
+// Block starts are splat's own autodetection over the compiled .text region.
+// The large func_ below (>= 0x4000 bytes) is this level's moby-dispatch megafunction — real code, the biggest single match target in this overlay.
+// from the headline match % (tracked separately; see PROGRESS.md).
+Level28_UpdateActors = 0x8007AF50; // type:func size:0x8758
+Level28_SpawnActor = 0x800836A8; // type:func size:0x980
+Level28_AdvanceEmitList = 0x80084028; // type:func size:0x122C
+Level28_EmitParticles = 0x80085254; // type:func size:0x10F4
+Level28_OverlayEnd = 0x80086348; // type:func size:0x8

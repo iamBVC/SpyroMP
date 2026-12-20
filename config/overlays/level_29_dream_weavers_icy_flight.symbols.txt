@@ -1,0 +1,14 @@
+// Function boundaries for the level_29_dream_weavers_icy_flight overlay.
+// Block starts are splat's own autodetection over the compiled .text region.
+// The large func_ below (>= 0x4000 bytes) is this level's moby-dispatch megafunction — real code, the biggest single match target in this overlay.
+// from the headline match % (tracked separately; see PROGRESS.md).
+Level29_FlightEndHook = 0x8007AE08; // type:func size:0xD4
+Level29_HandleFlightResults = 0x8007AEDC; // type:func size:0x320
+Level29_FlightResultsMenu_Update = 0x8007B1FC; // type:func size:0x2B4
+Level29_DrawFlightRaceTime = 0x8007B4B0; // type:func size:0x1DC
+Level29_FlightResults_Draw = 0x8007B68C; // type:func size:0x1928
+Level29_UpdateActors = 0x8007CFB4; // type:func size:0x5074
+Level29_SpawnActor = 0x80082028; // type:func size:0xD6C
+Level29_AdvanceEmitList = 0x80082D94; // type:func size:0xDF8
+Level29_EmitParticles = 0x80083B8C; // type:func size:0xDA8
+Level29_OverlayEnd = 0x80084934; // type:func size:0x8

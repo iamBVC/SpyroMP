@@ -1,0 +1,13 @@
+// Function boundaries for the level_0_artisans_home overlay.
+// Block starts are splat's own autodetection over the compiled .text region.
+// The large func_ below (>= 0x4000 bytes) is this level's moby-dispatch megafunction — real code, the biggest single match target in this overlay.
+// from the headline match % (tracked separately; see PROGRESS.md).
+Level0_BeginActorCutscene = 0x8007AEA0; // type:func size:0x13C
+Level0_OnSaveMenuExit = 0x8007AFDC; // type:func size:0x44
+Level0_BalloonistCutscene_Update = 0x8007B020; // type:func size:0x1FA0
+Level0_BalloonistCutscene_Draw = 0x8007CFC0; // type:func size:0xA08
+Level0_UpdateActors = 0x8007D9C8; // type:func size:0x7E04
+Level0_SpawnActor = 0x800857CC; // type:func size:0x968
+Level0_AdvanceEmitList = 0x80086134; // type:func size:0x12AC
+Level0_EmitParticles = 0x800873E0; // type:func size:0x1240
+Level0_OverlayEnd = 0x80088620; // type:func size:0x8

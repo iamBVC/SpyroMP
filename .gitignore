@@ -1,0 +1,24 @@
+# Build output and the downloaded toolchain (tools/setup_toolchain.sh)
+/build/
+
+# Game disc images: never committed. Put your .cue + .bin in disc/;
+# spyro.exe finds them there by itself.
+/disc/*
+!/disc/.gitkeep
+/iso/
+*.bin
+*.cue
+*.iso
+*.chd
+
+# Local config and saves
+/spyro.toml
+*.mcd
+
+# Tooling cruft
+__pycache__/
+*.pyc
+compile_commands.json
+.vs/
+.vscode/
+.cache/

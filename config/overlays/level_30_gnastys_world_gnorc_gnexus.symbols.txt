@@ -1,0 +1,13 @@
+// Function boundaries for the level_30_gnastys_world_gnorc_gnexus overlay.
+// Block starts are splat's own autodetection over the compiled .text region.
+// The large func_ below (>= 0x4000 bytes) is this level's moby-dispatch megafunction — real code, the biggest single match target in this overlay.
+// from the headline match % (tracked separately; see PROGRESS.md).
+Level30_BeginActorCutscene = 0x8007AE10; // type:func size:0x13C
+Level30_OnSaveMenuExit = 0x8007AF4C; // type:func size:0x44
+Level30_BalloonistCutscene_Update = 0x8007AF90; // type:func size:0x1FA0
+Level30_BalloonistCutscene_Draw = 0x8007CF30; // type:func size:0xA08
+Level30_UpdateActors = 0x8007D938; // type:func size:0x5C30
+Level30_SpawnActor = 0x80083568; // type:func size:0x970
+Level30_AdvanceEmitList = 0x80083ED8; // type:func size:0xFC8
+Level30_EmitParticles = 0x80084EA0; // type:func size:0xE40
+Level30_OverlayEnd = 0x80085CE0; // type:func size:0x8

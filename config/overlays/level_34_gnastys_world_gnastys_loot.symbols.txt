@@ -1,0 +1,9 @@
+// Function boundaries for the level_34_gnastys_world_gnastys_loot overlay.
+// Block starts are splat's own autodetection over the compiled .text region.
+// The large func_ below (>= 0x4000 bytes) is this level's moby-dispatch megafunction — real code, the biggest single match target in this overlay.
+// from the headline match % (tracked separately; see PROGRESS.md).
+Level34_UpdateActors = 0x8007AD4C; // type:func size:0x8944
+Level34_SpawnActor = 0x80083690; // type:func size:0xA6C
+Level34_AdvanceEmitList = 0x800840FC; // type:func size:0x1134
+Level34_EmitParticles = 0x80085230; // type:func size:0x1034
+Level34_OverlayEnd = 0x80086264; // type:func size:0x8

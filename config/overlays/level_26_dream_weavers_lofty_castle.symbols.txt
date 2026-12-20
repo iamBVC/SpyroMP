@@ -1,0 +1,9 @@
+// Function boundaries for the level_26_dream_weavers_lofty_castle overlay.
+// Block starts are splat's own autodetection over the compiled .text region.
+// The large func_ below (>= 0x4000 bytes) is this level's moby-dispatch megafunction — real code, the biggest single match target in this overlay.
+// from the headline match % (tracked separately; see PROGRESS.md).
+Level26_UpdateActors = 0x8007B4DC; // type:func size:0x9144
+Level26_SpawnActor = 0x80084620; // type:func size:0xA80
+Level26_AdvanceEmitList = 0x800850A0; // type:func size:0x1398
+Level26_EmitParticles = 0x80086438; // type:func size:0x12E4
+Level26_OverlayEnd = 0x8008771C; // type:func size:0x8
