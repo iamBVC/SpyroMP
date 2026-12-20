@@ -1,0 +1,58 @@
+/* src/native/host/mp_net.h — online co-op (not in the original game).
+ *
+ * One player hosts (multiplayer.mode = "host"), the others join it over UDP
+ * (multiplayer.mode = "join", multiplayer.address). Every player sends its
+ * dragon's state block (0x2A4 bytes at 0x80078a58) plus a few counters about
+ * 30 times a second; the host relays each one to everybody else. The game
+ * side draws the dragons that are in the same level
+ * (src/native/game/mp/remote.c), and the overlay lists every player
+ * (diag.cpp). */
+
+#ifndef SPYROMP_MP_NET_H
+#define SPYROMP_MP_NET_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum {
+  MP_MAX_PLAYERS = 16,
+  MP_NAME_LEN = 24, /* bytes, NUL included */
+  MP_SPYRO_BLOCK = 0x2A4,
+};
+
+typedef struct MpPlayerInfo {
+  char name[MP_NAME_LEN];
+  int local;     /* this computer's player */
+  int host;      /* the player hosting the game */
+  int level;     /* level id (world * 10 + n) */
+  int gamestate; /* g_nGamestate */
+  int health;    /* Sparx: 0 none .. 3 gold */
+  int lives;     /* extra lives */
+  int age_ms;    /* since its last state arrived (0 for the local player) */
+} MpPlayerInfo;
+
+/* Starts hosting or joining as cfg says; no-op when multiplayer is off.
+   MODE: 1 host, 2 join. */
+void mp_init(int mode, const char *address, int port, const char *name);
+/* Once per VSync: reads the local state, sends and receives. */
+void mp_frame(void);
+void mp_shutdown(void);
+int mp_active(void);
+
+/* For the game's draw (imports.c): copies remote slot SLOT's dragon block
+   into DST and returns 1 when it should be drawn this frame (fresh, in
+   gameplay, in the local player's level); else 0. */
+int mp_remote_block(int slot, void *dst);
+
+/* For the player list: one line of status, and the players in id order. */
+const char *mp_status(void);
+int mp_players(MpPlayerInfo *out, int max);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

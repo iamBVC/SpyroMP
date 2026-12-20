@@ -145,6 +145,8 @@ int config_takes_value(const char *arg) {
       "--capture",
       "--resolution-scale",
       "--aspect",
+      "--join",
+      "--name",
   };
 
   for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
@@ -181,9 +183,11 @@ static const char *const stick_modes[] = {"original", "radial", NULL};
 static const char *const pad_modes[] = {"digital", "analog", NULL};
 static const char *const camera_modes[] = {"original", "analog", NULL};
 static const char *const hud_modes[] = {"center", "edges", NULL};
+static const char *const mp_modes[] = {"off", "host", "join", NULL};
 
 enum setting_kind {
   SET_PATH,
+  SET_STRING, /* like SET_PATH, but never resolved against the config file */
   SET_BOOL,
   SET_LOG_LEVEL,
   SET_NUMBER,
@@ -257,6 +261,10 @@ static const struct setting {
      offsetof(NativeSettings, resolution_scale), 1, 8, NULL},
     SETTING("video.aspect", SET_ASPECT, aspect),
     CHOICE("video.hud", hud_edges, hud_modes),
+    CHOICE("multiplayer.mode", mp_mode, mp_modes),
+    SETTING("multiplayer.address", SET_STRING, mp_address),
+    INTEGER("multiplayer.port", mp_port, 1, 65535),
+    SETTING("multiplayer.name", SET_STRING, mp_name),
 #undef KEYS
 #undef STICK
 #undef CHOICE
@@ -277,6 +285,7 @@ static const struct setting *find_setting(const char *key) {
 static const char *setting_want(const struct setting *t) {
   switch (t->kind) {
   case SET_PATH:
+  case SET_STRING:
     return "a string";
   case SET_BOOL:
     return "true or false";
@@ -327,6 +336,7 @@ static int store_setting(NativeSettings *s, const struct setting *t,
 
   switch (t->kind) {
   case SET_PATH:
+  case SET_STRING:
     *(const char **)field = value;
     return 1;
   case SET_BOOL:
@@ -595,6 +605,8 @@ static int config_value(NativeSettings *s, const char *file, const char *key,
     if (value == v.u.s) {
       value = keep(value);
     }
+  } else if (t->kind == SET_STRING && v.type == TOML_STRING) {
+    value = keep(v.u.s);
   } else if (t->kind != SET_BOOL && v.type == TOML_STRING) {
     value = v.u.s; /* parsed into the setting, not kept */
   }

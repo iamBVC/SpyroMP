@@ -54,6 +54,14 @@ typedef struct NativeSettings {
   /* video.hud: 0 "center" (the original's 4:3 layout), 1 "edges" (the side
      counters at a widened view's edges). */
   int hud_edges;
+  /* multiplayer.*: online co-op (src/native/host/mp_net.c). mode 0 "off",
+     1 "host" (others join this game on `port`), 2 "join" (`address`, as
+     "host" or "host:port", else on `port`); `name` shows in the player
+     list (the computer's user name when unset). */
+  int mp_mode;
+  const char *mp_address;
+  int mp_port;
+  const char *mp_name;
   /* The config file that set disc, if one did (for its error message). */
   const char *disc_file;
 } NativeSettings;
@@ -72,6 +80,7 @@ enum { CONFIG_MAX_FILES = 8 };
       .keyboard = KEYMAP_DEFAULT,                                              \
       .resolution_scale = 1,                                                   \
       .aspect = 4.0 / 3.0,                                                     \
+      .mp_port = 47300,                                                        \
   }
 
 /* Where parse problems and config warnings go; stderr unless changed. */

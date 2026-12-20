@@ -24,6 +24,7 @@
 #include "data_image.h"
 #include "diag.h"
 #include "host_io.h"
+#include "mp_net.h"
 #include "virtual_clock.h"
 #include "native_host.h"
 
@@ -275,6 +276,25 @@ u32 w2c_host_card_path(struct w2c_host *h, u32 port, u32 buf, u32 len) {
   (void)h;
   return (u32)host_io_copy_path(native_card_path((int)port), (char *)PTR(buf),
                                 len);
+}
+/* Online co-op (mp_net.h): remote slot SLOT's dragon block into DST when
+   it should be drawn this frame. */
+u32 w2c_host_mp_remote_block(struct w2c_host *h, u32 slot, u32 dst) {
+  (void)h;
+  return (u32)mp_remote_block((int)slot, PTR(dst));
+}
+
+u32 w2c_host_mp_max_players(struct w2c_host *h) {
+  (void)h;
+  return MP_MAX_PLAYERS;
+}
+
+/* Multiplayer test mode: the local ghost (src/native/game/mp/remote.c). */
+u32 w2c_host_mp_ghost_enabled(struct w2c_host *h) {
+  const char *v = getenv("SPYROMP_GHOST");
+
+  (void)h;
+  return v != NULL ? (u32)atoi(v) : 0;
 }
 u32 w2c_host_overlay_image(struct w2c_host *h, u32 slot, u32 dst) {
   (void)h;

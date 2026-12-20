@@ -11,6 +11,10 @@
    trails only while g_bSpyroFlameActive; then the world
    particle emitters. */
 
+#ifdef __psyz
+void MpDrawRemotePlayers(void);
+#endif
+
 void ComposeFrameScene(void) {
   BuildActorDrawList();
   FillWord(&g_apMainDrawEntityList, 0, FRAME_ARENA_LIST_WORDS);
@@ -23,6 +27,9 @@ void ComposeFrameScene(void) {
     RasterizeSpyroModel();
     DrawSpyroDropShadow();
   }
+#ifdef __psyz
+  MpDrawRemotePlayers(); /* src/native/game/mp/remote.c */
+#endif
   if (g_bSpyroFlameActive != 0) {
     DrawSpyroFlameTrails();
   }

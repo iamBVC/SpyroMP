@@ -50,6 +50,12 @@ resolution_scale = "auto" # render scale 1..8, or "auto" (window size); 1 = PS1 
 aspect = "16:9"       # "16:9", "21:9", any "W:H" up to 8:3, or "auto" (the window's)
 hud = "center"       # or "edges": wide views put the gem and lives counters at the sides
 
+[multiplayer] # online co-op: one player hosts, the others join
+mode = "off"           # "off", "host" (others join you) or "join"
+# address = "1.2.3.4"  # "join": the host's IP or name, optionally "ip:port"
+port = 47300           # UDP; the host must let it through (router / firewall)
+# name = "Spyro"       # shown in the player list (default: your Windows user)
+
 [debug]
 fast = false       # true: no 59.94 Hz frame limiter
 deterministic = false # true: game time follows VSyncs, not the clock; pads only take --press

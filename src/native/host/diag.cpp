@@ -17,6 +17,7 @@
 extern "C" {
 #include "diag.h"
 #include "diag_stats.h"
+#include "mp_net.h"
 #include "native_host.h"
 
 /* PsyZ's psyz/overlay*.h (its include/ shadows system headers, so it stays
@@ -356,17 +357,93 @@ static void draw_panel(void) {
   ImGui::End();
 }
 
+/* g_apLevelNameStrings (include/globals.h): the game's own name for LEVEL,
+   read from its memory, or NULL. */
+static const char *level_name(int level) {
+  int world = level / 10, n = level % 10;
+  uint32_t p;
+
+  if (world < 1 || world > 6 || n > 5) {
+    return NULL;
+  }
+  p = (uint32_t)read_game_int(0x8006f7f0u + 4u * (uint32_t)((world - 1) * 6 + n));
+  if (p < 0x80000000u || p >= 0x80200000u - 32) {
+    return NULL;
+  }
+  return (const char *)psx_ptr(native_memory(), p);
+}
+
+/* Sparx's colour by health: none, green, blue, gold. */
+static ImVec4 health_color(int health) {
+  switch (health) {
+  case 3:
+    return ImVec4(1.00f, 0.80f, 0.25f, 1);
+  case 2:
+    return ImVec4(0.40f, 0.62f, 1.00f, 1);
+  case 1:
+    return ImVec4(0.45f, 0.88f, 0.45f, 1);
+  default:
+    return ImVec4(0.55f, 0.56f, 0.62f, 1);
+  }
+}
+
+/* Online co-op: every player down the left of the game's picture. */
+static void draw_players(void) {
+  static MpPlayerInfo list[MP_MAX_PLAYERS];
+  int n = mp_players(list, MP_MAX_PLAYERS);
+  ImVec2 origin = game_origin();
+  ImVec2 win = ImGui::GetIO().DisplaySize;
+
+  ImGui::SetNextWindowPos(ImVec2(origin.x + MARGIN, win.y * 0.30f));
+  ImGui::SetNextWindowBgAlpha(0.55f);
+  ImGui::Begin(
+      "##players", NULL,
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+          ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+  ImGui::TextDisabled("%s", mp_status());
+  if (n > 0 && ImGui::BeginTable("##plist", 4,
+                                 ImGuiTableFlags_SizingFixedFit |
+                                     ImGuiTableFlags_NoHostExtendX)) {
+    for (int i = 0; i < n; i++) {
+      const MpPlayerInfo *p = &list[i];
+      const char *lv = level_name(p->level);
+      int lagging = p->age_ms > 1000;
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextColored(lagging ? ImVec4(0.96f, 0.38f, 0.36f, 1)
+                         : p->local ? ImVec4(1, 1, 1, 1)
+                                    : ImVec4(0.80f, 0.82f, 0.90f, 1),
+                         "%s%s", p->name, p->host ? " *" : "");
+      ImGui::TableNextColumn();
+      ImGui::TextColored(health_color(p->health), "HP %d", p->health);
+      ImGui::TableNextColumn();
+      ImGui::Text("x%d", p->lives);
+      ImGui::TableNextColumn();
+      if (lv != NULL) {
+        ImGui::TextDisabled("%.20s", lv);
+      } else {
+        ImGui::TextDisabled("-");
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
+}
+
 /* Once per presented frame, before the overlay pass. */
 static void on_frame(void) {
   SDL_GPUCommandBuffer *cmd;
+  int players = mp_active();
 
   diag_stats_present(&stats, SDL_GetTicksNS());
   drawn = 0;
-  if (!shown) {
+  if (!shown && !players) {
     return;
   }
   if (title_mode) {
-    if (stats.presents == 0) {
+    if (shown && stats.presents == 0) {
       update_title();
     }
     return;
@@ -377,7 +454,12 @@ static void on_frame(void) {
   ImGui_ImplSDLGPU3_NewFrame();
   ImGui_ImplSDL3_NewFrame();
   ImGui::NewFrame();
-  draw_panel();
+  if (shown) {
+    draw_panel();
+  }
+  if (players) {
+    draw_players();
+  }
   ImGui::Render();
   /* The vertex and texture uploads need a copy pass, which can't run inside
      PsyZ's overlay render pass: they go in a command buffer of their own,
@@ -391,7 +473,7 @@ static void on_frame(void) {
 }
 
 static void on_render(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass) {
-  if (!shown || !drawn) {
+  if (!drawn) {
     return;
   }
   ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd, pass);

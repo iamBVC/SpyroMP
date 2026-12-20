@@ -71,6 +71,7 @@
 #include "config.h"
 #include "data_image.h"
 #include "diag.h"
+#include "mp_net.h"
 #include "native_host.h"
 #include "script.h"
 #include "stick.h"
@@ -416,6 +417,7 @@ int native_frame_hook(void) {
   static PsyzRect logged_area;
 
   frames_run++;
+  mp_frame();
   fit_window_to_aspect();
   if (cfg.aspect == 0) {
     update_auto_aspect();
@@ -593,6 +595,7 @@ _Noreturn void native_quit(int code) {
   if (ram_dump_path != NULL) {
     write_ram_dump(ram_dump_path);
   }
+  mp_shutdown();
   native_audio_close();
   printf("native: exit %d after %d frames\n", code, frames_run);
   fflush(stdout);
@@ -766,6 +769,7 @@ static void usage(void) {
                   "[--memcard2 card.mcd] [--log-level debug|info|warn|error] "
                   "[--headless] [--deterministic] [--ram-dump out.bin] "
                   "[--set KEY=VALUE]... "
+                  "[--host | --join HOST[:PORT]] [--name NAME] "
                   "[[--config file.toml]... | --no-config]\n"
                   "(--disc is needed unless a config file sets disc)\n");
   exit(2);
@@ -983,6 +987,13 @@ int main(int argc, char **argv) {
         usage();
       }
       n_warps++;
+    } else if (strcmp(argv[i], "--host") == 0) {
+      set_from_flag("--host", "multiplayer.mode", "host");
+    } else if (strcmp(argv[i], "--join") == 0 && i + 1 < argc) {
+      set_from_flag("--join", "multiplayer.mode", "join");
+      set_from_flag("--join", "multiplayer.address", argv[++i]);
+    } else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
+      set_from_flag("--name", "multiplayer.name", argv[++i]);
     } else if (strcmp(argv[i], "--fast") == 0) {
       set_from_flag("--fast", "debug.fast", "true");
     } else if (strcmp(argv[i], "--deterministic") == 0) {
@@ -1064,6 +1075,7 @@ int main(int argc, char **argv) {
     Psyz_VideoSetHeadless(1);
   }
   diag_init(cfg.overlay);
+  mp_init(cfg.mp_mode, cfg.mp_address, cfg.mp_port, cfg.mp_name);
   skipping_intro = !run_stub && cfg.start_level != 0;
   if (skipping_intro && cfg.start_direct) {
     /* No title to leave: the boot itself hands off to the level load. */
