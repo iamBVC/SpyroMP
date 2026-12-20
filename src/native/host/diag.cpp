@@ -3,6 +3,7 @@
  * A Dear ImGui panel with an ImPlot frame-time graph, drawn through PsyZ's
  * SDL_GPU overlay hooks. The panel takes no input; ImGui only draws. */
 
+#include <float.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -357,22 +358,6 @@ static void draw_panel(void) {
   ImGui::End();
 }
 
-/* g_apLevelNameStrings (include/globals.h): the game's own name for LEVEL,
-   read from its memory, or NULL. */
-static const char *level_name(int level) {
-  int world = level / 10, n = level % 10;
-  uint32_t p;
-
-  if (world < 1 || world > 6 || n > 5) {
-    return NULL;
-  }
-  p = (uint32_t)read_game_int(0x8006f7f0u + 4u * (uint32_t)((world - 1) * 6 + n));
-  if (p < 0x80000000u || p >= 0x80200000u - 32) {
-    return NULL;
-  }
-  return (const char *)psx_ptr(native_memory(), p);
-}
-
 /* Sparx's colour by health: none, green, blue, gold. */
 static ImVec4 health_color(int health) {
   switch (health) {
@@ -387,27 +372,87 @@ static ImVec4 health_color(int health) {
   }
 }
 
+/* The online text's size: it follows the window's height, as the game does. */
+static float mp_font_size(void) {
+  float s = ImGui::GetIO().DisplaySize.y / 38;
+
+  return s < 16 ? 16 : s > 40 ? 40 : s;
+}
+
+/* The game's picture inside the window: top-left and size, in points. */
+static void game_rect(ImVec2 *pos, ImVec2 *size) {
+  ImVec2 win = ImGui::GetIO().DisplaySize;
+  float aspect = (float)native_view_aspect();
+
+  if (win.x / win.y > aspect) {
+    *size = ImVec2(win.y * aspect, win.y);
+    *pos = ImVec2((win.x - size->x) / 2, 0);
+  } else {
+    *size = ImVec2(win.x, win.x / aspect);
+    *pos = ImVec2(0, (win.y - size->y) / 2);
+  }
+}
+
+/* Online co-op: each remote dragon's name above its head. */
+static void draw_name_tags(void) {
+  static MpTag list[MP_MAX_PLAYERS];
+  int n = mp_tags(list, MP_MAX_PLAYERS), sx, sy, ex, ey;
+  ImDrawList *dl = ImGui::GetBackgroundDrawList();
+  ImFont *font = ImGui::GetFont();
+  float size = mp_font_size();
+  ImVec2 pos, dim;
+
+  native_view_rect(&sx, &sy, &ex, &ey);
+  if (n == 0 || ex <= sx || ey <= sy) {
+    return;
+  }
+  game_rect(&pos, &dim);
+  for (int i = 0; i < n; i++) {
+    float x = pos.x + (float)(list[i].x - sx) * dim.x / (float)(ex - sx);
+    float y = pos.y + (float)(list[i].y - sy) * dim.y / (float)(ey - sy);
+    ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0, list[i].name);
+    ImVec2 at(x - t.x / 2, y - t.y);
+
+    if (x < pos.x || x > pos.x + dim.x || y < pos.y || y > pos.y + dim.y) {
+      continue;
+    }
+    dl->AddRectFilled(ImVec2(at.x - size * 0.3f, at.y - size * 0.1f),
+                      ImVec2(at.x + t.x + size * 0.3f, at.y + t.y + size * 0.1f),
+                      IM_COL32(0, 0, 0, 120), size * 0.3f);
+    dl->AddText(font, size, ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 200),
+                list[i].name);
+    dl->AddText(font, size, at, IM_COL32(255, 255, 255, 255), list[i].name);
+  }
+}
+
 /* Online co-op: every player down the left of the game's picture. */
 static void draw_players(void) {
   static MpPlayerInfo list[MP_MAX_PLAYERS];
   int n = mp_players(list, MP_MAX_PLAYERS);
   ImVec2 origin = game_origin();
   ImVec2 win = ImGui::GetIO().DisplaySize;
+  float size = mp_font_size();
 
-  ImGui::SetNextWindowPos(ImVec2(origin.x + MARGIN, win.y * 0.30f));
+  ImGui::SetNextWindowPos(ImVec2(origin.x + MARGIN, win.y * 0.25f));
   ImGui::SetNextWindowBgAlpha(0.55f);
+  ImGui::PushFont(NULL, size);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                      ImVec2(size * 0.7f, size * 0.5f));
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                      ImVec2(size * 0.35f, size * 0.12f));
   ImGui::Begin(
       "##players", NULL,
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
           ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+  ImGui::PushFont(NULL, size * 0.75f);
   ImGui::TextDisabled("%s", mp_status());
-  if (n > 0 && ImGui::BeginTable("##plist", 4,
+  ImGui::PopFont();
+  if (n > 0 && ImGui::BeginTable("##plist", 3,
                                  ImGuiTableFlags_SizingFixedFit |
                                      ImGuiTableFlags_NoHostExtendX)) {
     for (int i = 0; i < n; i++) {
       const MpPlayerInfo *p = &list[i];
-      const char *lv = level_name(p->level);
       int lagging = p->age_ms > 1000;
 
       ImGui::TableNextRow();
@@ -420,16 +465,12 @@ static void draw_players(void) {
       ImGui::TextColored(health_color(p->health), "HP %d", p->health);
       ImGui::TableNextColumn();
       ImGui::Text("x%d", p->lives);
-      ImGui::TableNextColumn();
-      if (lv != NULL) {
-        ImGui::TextDisabled("%.20s", lv);
-      } else {
-        ImGui::TextDisabled("-");
-      }
     }
     ImGui::EndTable();
   }
   ImGui::End();
+  ImGui::PopStyleVar(2);
+  ImGui::PopFont();
 }
 
 /* Once per presented frame, before the overlay pass. */
@@ -458,6 +499,7 @@ static void on_frame(void) {
     draw_panel();
   }
   if (players) {
+    draw_name_tags();
     draw_players();
   }
   ImGui::Render();

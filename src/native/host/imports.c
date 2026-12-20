@@ -284,6 +284,11 @@ u32 w2c_host_mp_remote_block(struct w2c_host *h, u32 slot, u32 dst) {
   return (u32)mp_remote_block((int)slot, PTR(dst));
 }
 
+void w2c_host_mp_tag(struct w2c_host *h, u32 slot, u32 x, u32 y, u32 depth) {
+  (void)h;
+  mp_set_tag((int)slot, (int)x, (int)y, (int)depth);
+}
+
 u32 w2c_host_mp_max_players(struct w2c_host *h) {
   (void)h;
   return MP_MAX_PLAYERS;

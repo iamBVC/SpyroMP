@@ -159,6 +159,11 @@ static int32_t base[N_COUNTERS];  /* its save when the session started */
 static Contributor contributors[MP_MAX_CONTRIBUTORS];
 static unsigned char merged_flags[N_FLAG_BYTES];
 static int auth_now;              /* send AUTH this frame */
+/* Name tags: where each remote dragon was last drawn. */
+static struct {
+  int frame; /* native_frames_run() then; 0 = never */
+  int x, y;
+} tags[MP_MAX_PLAYERS];
 /* Client only: the latest AUTH. */
 static int have_auth;
 static uint16_t auth_counters[N_COUNTERS];
@@ -670,7 +675,7 @@ static void travel(int gs) {
     return; /* not sent back while the host hasn't heard */
   }
   if (gs == GS_GAMEPLAY && valid_level(group_level) && active != group_level &&
-      w2c_spyro_native_warp(native_instance(), (u32)group_level) != 0) {
+      w2c_spyro_native_mp_follow(native_instance(), (u32)group_level) != 0) {
     printf("mp: following the group to level %d\n", group_level);
   }
 }
@@ -1091,6 +1096,32 @@ int mp_remote_block(int slot, void *dst) {
   }
   memcpy(dst, p->block, MP_SPYRO_BLOCK);
   return 1;
+}
+
+void mp_set_tag(int slot, int x, int y, int depth) {
+  if (slot < 0 || slot >= MP_MAX_PLAYERS) {
+    return;
+  }
+  tags[slot].frame = depth > 0 ? native_frames_run() : 0;
+  tags[slot].x = x;
+  tags[slot].y = y;
+}
+
+int mp_tags(MpTag *out, int max) {
+  int k = 0, now = native_frames_run();
+
+  for (int i = 0; i < MP_MAX_PLAYERS && k < max; i++) {
+    /* The game draws every other VSync or so: a tag lasts a few. */
+    if (mode == MODE_OFF || !players[i].used || tags[i].frame == 0 ||
+        now - tags[i].frame > 4) {
+      continue;
+    }
+    memcpy(out[k].name, players[i].name, MP_NAME_LEN);
+    out[k].x = tags[i].x;
+    out[k].y = tags[i].y;
+    k++;
+  }
+  return k;
 }
 
 const char *mp_status(void) {

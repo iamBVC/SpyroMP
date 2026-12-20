@@ -6,10 +6,13 @@
  * picked up out of the level this player is standing in: that is this. */
 
 #include "actor_type.h"
+#include "camera.h"
+#include "cd_stream.h"
 #include "emit_record.h"
 #include "funcs.h"
 #include "gamestate.h"
 #include "globals.h"
+#include "level_id.h"
 
 /* Called by the host for each kill-bitmap bit of the current level that
    another player set. Despawns loaded actor IDX when it is a gem still in
@@ -67,4 +70,30 @@ native_mp_test_pickup(void) {
   CollectPickupActor(best);
   DespawnActorRecord(best);
   return best - g_pActorListBase;
+}
+
+/* Called by the host to send this player after the group: leaves the level
+   the way a portal or going home does (BeginWorldHubReturn), with the flight
+   out and the gem tally, for LEVEL instead of the world's home. 1 once
+   started, 0 while not in gameplay (the host retries). */
+__attribute__((export_name("native_mp_follow"))) int native_mp_follow(int level) {
+  if (g_nGamestate != GS_GAMEPLAY) {
+    return 0;
+  }
+  InitLightVectorConstants();
+  g_nCdStreamState = LSTREAM_PRESERVE;
+  g_nLevelTransitionPhase = 0;
+  g_nCameraNextMode = (CAM_HELD | CAM_MODE_LEVEL_TRANSITION);
+  g_nEnteredPortalIdx = -1;
+  /* As a portal does: a home world keeps the level last left, so the player
+     comes back out of that one's portal. */
+  if (LEVEL_IN_WORLD(g_nActiveLevelId) != LEVEL_HOME_SLOT) {
+    g_nReturnPortalLevelId = g_nActiveLevelId;
+  }
+  g_nGamestate = GS_LEVEL_LOAD;
+  g_nPortalTransitionActive = 1;
+  g_nLevelTransitionTallyActive = 1;
+  g_nSkipGamestateDraw = 1;
+  g_nNextLevelId = level;
+  return 1;
 }

@@ -47,6 +47,17 @@ int mp_active(void);
    gameplay, in the local player's level); else 0. */
 int mp_remote_block(int slot, void *dst);
 
+/* From the game's draw: remote slot SLOT's name tag goes at framebuffer pixel
+   (X, Y), DEPTH in front of the camera (<= 0: behind it). */
+void mp_set_tag(int slot, int x, int y, int depth);
+
+typedef struct MpTag {
+  char name[MP_NAME_LEN];
+  int x, y; /* framebuffer pixels */
+} MpTag;
+/* The name tags of the dragons drawn in the latest frame. */
+int mp_tags(MpTag *out, int max);
+
 /* For the player list: one line of status, and the players in id order. */
 const char *mp_status(void);
 int mp_players(MpPlayerInfo *out, int max);

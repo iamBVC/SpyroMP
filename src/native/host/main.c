@@ -172,6 +172,15 @@ const char *native_card_path(int port) {
 }
 int native_frames_run(void) { return frames_run; }
 
+void native_view_rect(int *sx, int *sy, int *ex, int *ey) {
+  PsyzRect a = Psyz_VideoGetDrawArea();
+
+  *sx = a.sx;
+  *sy = a.sy;
+  *ex = a.ex;
+  *ey = a.ey;
+}
+
 /* The canvas PsyZ's native mode is asked for, or 0x0 for its PS1 mode. */
 static PsyzSize video_request;
 

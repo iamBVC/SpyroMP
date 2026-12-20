@@ -54,6 +54,9 @@ double native_view_top_band(void);
 /* = key: step video.resolution_scale to the next of 1, 2, 4, 8 (after 8,
    back to 1), from the next frame on. */
 void native_cycle_resolution_scale(void);
+/* The game's view in framebuffer pixels (PsyZ's draw area): what the window
+   shows, left to right and top to bottom. */
+void native_view_rect(int *sx, int *sy, int *ex, int *ey);
 /* From the window's resize events: its new size in pixels. */
 void native_window_resized(int w, int h);
 

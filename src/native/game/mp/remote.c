@@ -26,7 +26,22 @@ int host_mp_max_players(void);
 __attribute__((import_module("host"), import_name("mp_remote_block")))
 int host_mp_remote_block(int slot, void *dst);
 
+__attribute__((import_module("host"), import_name("mp_tag")))
+void host_mp_tag(int slot, int x, int y, int depth);
+
 static int s_remote[MP_SPYRO_WORDS];
+
+/* Where remote player SLOT's name goes: the point above its dragon's head,
+   projected with this frame's camera (framebuffer pixels, GTE depth). */
+static void TagRemoteSpyro(int slot, const int *block) {
+  int above[3], screen[3];
+
+  above[0] = block[0];
+  above[1] = block[1];
+  above[2] = block[2] + 0x2C0;
+  ProjectWorldPointGTE(screen, above, 1);
+  host_mp_tag(slot, screen[0], screen[1], screen[2]);
+}
 
 static int s_ghost = -1; /* SPYROMP_GHOST mode; -1 = not asked yet */
 static int s_history[MP_GHOST_DELAY][MP_SPYRO_WORDS];
@@ -70,6 +85,7 @@ void MpDrawRemotePlayers(void) {
     for (i = 0; i < n; i++) {
       if (host_mp_remote_block(i, s_remote)) {
         DrawRemoteSpyro(s_remote);
+        TagRemoteSpyro(i, s_remote);
       }
     }
   }
