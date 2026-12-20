@@ -48,6 +48,10 @@ int mp_active(void);
    gameplay, in the local player's level); else 0. */
 int mp_remote_block(int slot, void *dst);
 
+/* A client that is connected and has heard from the host in play: the
+   group's level, which a client waiting at boot starts in; else 0. */
+int mp_join_level(void);
+
 /* Sound events (src/native/game/mp/sound.c packs them: kind << 16 | sample).
    mp_sound_out queues one the local dragon made for the next STATEs;
    mp_sound_in hands over (up to MAX) the ones remote slot SLOT made since the

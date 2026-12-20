@@ -1682,6 +1682,13 @@ int mp_tags(MpTag *out, int max) {
   return k;
 }
 
+int mp_join_level(void) {
+  if (mode != MODE_JOIN || my_id < 0 || !have_auth || !valid_level(group_level)) {
+    return 0;
+  }
+  return group_level;
+}
+
 const char *mp_status(void) {
   int n = 0;
 
@@ -1697,6 +1704,8 @@ const char *mp_status(void) {
     } else if (my_id < 0) {
       snprintf(status, sizeof(status), "Connecting to %s:%d...",
                inet_ntoa(host_addr.sin_addr), ntohs(host_addr.sin_port));
+    } else if (!have_auth) {
+      snprintf(status, sizeof(status), "Waiting for the host to start...");
     } else {
       snprintf(status, sizeof(status), "Online - %d player%s", n,
                n == 1 ? "" : "s");

@@ -127,6 +127,11 @@ static NativeSettings cfg = NATIVE_SETTINGS_DEFAULT;
    shown or heard, and the story intro's fly-over is cut short, so the game
    opens on the level. */
 static int skipping_intro;
+static int skip_started; /* frames_run when the skip began */
+/* Started with --join and no start level: the client waits at the title,
+   its pad ignored, until the host is in play, then starts in the group's
+   level the way debug.start.level does. */
+static int waiting_for_host;
 /* Fast VSyncs a skip may take before it gives up and shows the run (a normal
    one takes a few hundred). */
 enum { SKIP_INTRO_MAX_VSYNCS = 60 * 60 };
@@ -492,6 +497,15 @@ int native_frame_hook(void) {
       warps[i].frame = 0;
     }
   }
+  if (waiting_for_host && mp_join_level() != 0) {
+    cfg.start_level = mp_join_level();
+    waiting_for_host = 0;
+    skipping_intro = 1;
+    skip_started = frames_run;
+    Psyz_VideoSetVsyncMode(PSYZ_VSYNC_LIMITLESS);
+    printf("native: the host is in play: joining it in level %d\n",
+           cfg.start_level);
+  }
   if (skipping_intro == 1 &&
       w2c_spyro_native_start_level(&instance, (u32)cfg.start_level) != 0) {
     printf("native: start level %d at VSync %d\n", cfg.start_level, frames_run);
@@ -503,7 +517,8 @@ int native_frame_hook(void) {
     printf("native: level %d in play at VSync %d\n", cfg.start_level,
            frames_run);
     end_skip_intro();
-  } else if (skipping_intro != 0 && frames_run >= SKIP_INTRO_MAX_VSYNCS) {
+  } else if (skipping_intro != 0 &&
+             frames_run - skip_started >= SKIP_INTRO_MAX_VSYNCS) {
     fprintf(stderr,
             "native: debug.start.level %d not in play after %d VSyncs; "
             "showing the run\n",
@@ -711,7 +726,8 @@ static void rebind_pad1(unsigned char *report, int len) {
                   report[1] != PSYZ_CTRL_ANALOG_PAD)) {
     return;
   }
-  held = cfg.deterministic ? 0 : gamepad_held() | keyboard_held();
+  held = cfg.deterministic || waiting_for_host ? 0
+                                              : gamepad_held() | keyboard_held();
   report[2] = (unsigned char)~(held >> 8);
   report[3] = (unsigned char)~held;
 }
@@ -1086,6 +1102,8 @@ int main(int argc, char **argv) {
   diag_init(cfg.overlay);
   mp_init(cfg.mp_mode, cfg.mp_address, cfg.mp_port, cfg.mp_name);
   skipping_intro = !run_stub && cfg.start_level != 0;
+  waiting_for_host = !run_stub && cfg.start_level == 0 && mp_active() &&
+                     cfg.mp_mode == 2 /* multiplayer.mode "join" */;
   if (skipping_intro && cfg.start_direct) {
     /* No title to leave: the boot itself hands off to the level load. */
     skipping_intro = 2;
