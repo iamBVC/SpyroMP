@@ -116,7 +116,6 @@ typedef int mp_socket;
 
 #define GS_GAMEPLAY 0
 #define GS_LEVEL_LOAD 1
-#define GS_RESPAWN 4
 #define GS_GAME_OVER 5
 #define GS_TITLE 13
 
@@ -2345,24 +2344,6 @@ const char *mp_status(void) {
   return status;
 }
 
-int mp_others_respawning(void) {
-  int n = 0, level = read_int(ADDR_LEVEL);
-
-  if (mode == MODE_OFF || my_id < 0) {
-    return 0;
-  }
-  for (int i = 0; i < MP_MAX_PLAYERS; i++) {
-    const Player *p = &players[i];
-
-    if (i != my_id && p->used && p->have_state &&
-        now_ms() - p->last_ms <= MP_STALE_MS && p->level == level &&
-        p->gamestate == GS_RESPAWN) {
-      n++;
-    }
-  }
-  return n;
-}
-
 int mp_living_others(void) {
   int n = 0, level = read_int(ADDR_LEVEL);
   uint64_t now = now_ms();
@@ -2376,7 +2357,7 @@ int mp_living_others(void) {
     if (i == my_id || !p->used || !p->have_state ||
         now - p->last_ms > MP_STALE_MS || p->level != level ||
         p->gamestate == MP_GS_DEAD || p->gamestate == GS_GAME_OVER ||
-        p->gamestate == GS_RESPAWN || p->gamestate == GS_TITLE) {
+        p->gamestate == GS_TITLE) {
       continue;
     }
     n++;

@@ -1,16 +1,13 @@
-/* life.c — multiplayer: a player who dies waits for the others.
+/* life.c — multiplayer: a player out of lives waits for the others.
 
-   In a level (not a flight level, see flight.c), a player who dies while
-   another player in the same level is alive does not respawn: Spyro is
-   hidden and held where he last stood, and the game goes on around him
-   (mp_net.c reports him dead, so the others do not draw him and he runs no
-   actors). When the group leaves the level he comes back, with 1 spare life.
-   If nobody in the level is left alive, he respawns at the checkpoint as the
-   game does, without losing a life.
-
-   There is no game over: a player who would get one (the last in the level
-   to die, with no spare life left) respawns at the checkpoint with 1 spare
-   life, and so does a waiting one with none left. */
+   A player who dies with a spare life left respawns at the checkpoint and
+   loses it, as the game does. One with none left gets no game over: in a
+   level (not a flight level, see flight.c) Spyro is hidden and held where he
+   last stood, and the game goes on around him (mp_net.c reports him dead, so
+   the others do not draw him and he runs no actors). When the group leaves
+   the level he comes back, with 1 spare life. When nobody in the level is
+   left alive, everyone there respawns at the start of the level with 1
+   spare life. */
 
 #include "actor.h"
 #include "funcs.h"
@@ -21,11 +18,11 @@
 
 __attribute__((import_module("host"), import_name("mp_living_others")))
 int host_mp_living_others(void);
-__attribute__((import_module("host"), import_name("mp_others_respawning")))
-int host_mp_others_respawning(void);
 
-/* Nobody alive this long (the others dead, or gone): respawn too. */
+/* Nobody alive this long: the group respawns. Past MP_ALL_DEAD_SURE frames
+   it is decided, even if another waiting player respawns first. */
 #define MP_ALL_DEAD_FRAMES 60
+#define MP_ALL_DEAD_SURE 10
 #define MP_REVIVED_LIVES 1
 
 int printf(const char *fmt, ...);
@@ -49,17 +46,9 @@ int MpOnDeath(void) {
   if (s_dead) {
     return 1; /* held already: a hazard or fall check firing again */
   }
-  if (s_respawning || g_nFlightLevelActive) {
-    return 0;
-  }
-  if (host_mp_living_others() <= 0) {
-    if (host_mp_living_others() == 0 && g_nExtraLives == 0) {
-      /* The last in the level, with no life left: no game over in a group
-         game, the respawn leaves 1. */
-      printf("mp: out of lives: back at the checkpoint with %d\n",
-             MP_REVIVED_LIVES);
-      g_nExtraLives = MP_REVIVED_LIVES + 1;
-    }
+  /* A spare life left (or a game alone): the game's own respawn. */
+  if (s_respawning || g_nFlightLevelActive || g_nExtraLives > 0 ||
+      host_mp_living_others() < 0) {
     return 0;
   }
   s_dead = 1;
@@ -103,25 +92,20 @@ void MpLifeGameplayFrame(void) {
     }
     return;
   }
-  /* The last one alive died and respawns (or is gone): everyone does. */
-  if (host_mp_others_respawning() > 0) {
-    s_alone_frames = MP_ALL_DEAD_FRAMES;
-  } else if (host_mp_living_others() > 0) {
+  if (host_mp_living_others() > 0 && s_alone_frames < MP_ALL_DEAD_SURE) {
     s_alone_frames = 0;
-  } else {
-    s_alone_frames++;
-  }
-  if (s_alone_frames >= MP_ALL_DEAD_FRAMES) {
-    /* Nobody left: back at the checkpoint, the life it costs given back
-       (and 1, if there was none left). */
-    Revive((g_nExtraLives > MP_REVIVED_LIVES ? g_nExtraLives
-                                             : MP_REVIVED_LIVES) +
-           1);
+  } else if (++s_alone_frames >= MP_ALL_DEAD_FRAMES) {
+    /* Nobody left: everyone back at the start of the level (no checkpoint,
+       no return portal), with 1 spare life once the respawn takes its own. */
+    Revive(MP_REVIVED_LIVES + 1);
+    g_nSpawnAnchorValid = 0;
+    g_nReturnPortalLevelId = 0;
+    g_nPortalTransitionActive = 0;
     s_respawning = 1;
     TriggerRespawnOrGameOver();
     s_respawning = 0;
-    printf("mp: nobody left alive: back at the checkpoint with %d spare "
-           "lives\n",
+    printf("mp: nobody left alive: back at the start of the level with %d "
+           "spare life\n",
            g_nExtraLives);
     return;
   }

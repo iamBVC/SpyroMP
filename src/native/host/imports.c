@@ -329,11 +329,6 @@ u32 w2c_host_mp_sound_in(struct w2c_host *h, u32 slot, u32 buf, u32 max) {
   return (u32)mp_sound_in((int)slot, (uint32_t *)PTR(buf), (int)max);
 }
 
-u32 w2c_host_mp_others_respawning(struct w2c_host *h) {
-  (void)h;
-  return (u32)mp_others_respawning();
-}
-
 u32 w2c_host_mp_living_others(struct w2c_host *h) {
   (void)h;
   return (u32)mp_living_others();

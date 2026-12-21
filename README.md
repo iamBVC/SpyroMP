@@ -226,15 +226,12 @@ When the run ends for one player (time up, a crash, or the victory lap), it
 ends for everyone with the same results, and the choice made there (try
 again, or leave) is everyone's.
 
-**Dying.** In a level, a player who dies while someone else in the level is
-still alive does not respawn: their dragon disappears and they wait (the
-player list shows them as `DEAD`). When the group leaves the level they come
-back with 1 spare life. When the last player alive in the level dies, the
-whole group respawns at the checkpoint: that player loses a life as usual,
-and the waiting ones lose none.
-
-**No game over.** A player who runs out of lives does not get a game over:
-they respawn at the checkpoint with 1 spare life.
+**Dying.** A player who dies with a spare life left respawns at the
+checkpoint and loses it, as in the original game. A player with no spare life
+left gets no game over: their dragon disappears and they wait (the player
+list shows them as `DEAD`) while the others go on. When the group leaves the
+level they come back with 1 spare life. When nobody in the level is left
+alive, everyone there respawns at the start of the level with 1 spare life.
 
 **Quitting.** Quit Game in the pause menu (in a world's home) takes only that
 player back to the title screen; the pause menu closes for the others, who

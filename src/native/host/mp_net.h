@@ -59,9 +59,6 @@ int mp_join_level(void);
 /* Players other than this one in its level and alive: -1 when not in a
    multiplayer game. */
 int mp_living_others(void);
-/* Players other than this one in its level respawning (the last one alive
-   there died). */
-int mp_others_respawning(void);
 
 /* The pause menu, opened and closed for everyone (scenes.c): mp_menu_out
    tells the others this game opened (1) or closed (0) it; mp_menu_next gives
