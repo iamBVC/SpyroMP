@@ -23,5 +23,11 @@ compile_commands.json
 .vscode/
 .cache/
 
-# Game logs (StartHost.bat / StartClient.bat)
+# Game logs and the last name / server address typed (StartHost.bat,
+# StartClient.bat, TestHost.bat, TestClient.bat)
 /logs/
+/name.txt
+/host.txt
+
+# Packages made by Package.bat: they hold the disc image and spyro.exe
+/dist/

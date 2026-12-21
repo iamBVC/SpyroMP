@@ -189,11 +189,23 @@ the group's progress.
 
 ### Helper scripts
 
-`StartHost.bat` and `StartClient.bat` start a host and a client on the same
-PC (the client joins `127.0.0.1`), which is handy for testing. Edit the name
-and address in them to suit. Each run writes its full output to
-`logs\host_<date>_<time>.log` or `logs\client_<date>_<time>.log`
+- `StartHost.bat` hosts a game; it asks for the host's name.
+- `StartClient.bat` joins one; it asks for the player's name and the
+  server's IP address (`IP` or `IP:port`).
+
+Both offer the last value typed (kept in `name.txt` and `host.txt`,
+git-ignored): press Enter to reuse it.
+
+- `TestHost.bat` and `TestClient.bat` test multiplayer on one PC: start both,
+  and the client joins `127.0.0.1`. They play as `TestHost` and `TestClient`.
+
+Each run writes its full output to `logs\<script>_<date>_<time>.log`
 (git-ignored).
+
+- `Package.bat` puts the built `spyro.exe`, the disc image in `disc/`,
+  `StartHost.bat`, `StartClient.bat` and a short guide for players
+  (`tools/package/README.md`) in `dist\SpyroMP_<date>.zip`. `dist/` is
+  git-ignored. See the legal notice below before sharing it.
 
 ### What is shared, and what is not
 
