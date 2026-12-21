@@ -317,10 +317,86 @@ static int same_addr(const struct sockaddr_in *a, const struct sockaddr_in *b) {
   return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port;
 }
 
-static void send_to(const struct sockaddr_in *to, const unsigned char *buf,
-                    int len) {
+static void send_now(const struct sockaddr_in *to, const unsigned char *buf,
+                     int len) {
   sendto(sock, (const char *)buf, len, 0, (const struct sockaddr *)to,
          (int)sizeof(*to));
+}
+
+/* Network simulation for tests (SPYROMP_NET_SIM=delay:jitter:loss): every
+   packet this game sends leaves DELAY ms later, give or take up to JITTER ms
+   (so some arrive out of order), and LOSS percent of them never leave. */
+#define MP_SIM_QUEUE 1024
+static struct {
+  int on, delay, jitter, loss;
+  uint32_t rng;
+  int n;
+  struct {
+    uint64_t at;
+    struct sockaddr_in to;
+    int len;
+    unsigned char data[MP_PACKET_MAX];
+  } q[MP_SIM_QUEUE];
+} sim;
+
+static uint32_t sim_rand(void) {
+  sim.rng = sim.rng * 1664525u + 1013904223u;
+  return sim.rng >> 8;
+}
+
+static void sim_init(void) {
+  const char *v = getenv("SPYROMP_NET_SIM");
+
+  if (v != NULL &&
+      sscanf(v, "%d:%d:%d", &sim.delay, &sim.jitter, &sim.loss) == 3) {
+    sim.on = 1;
+    sim.rng = 12345u;
+    printf("mp: simulating the network: %d ms (+/- %d), %d%% lost\n",
+           sim.delay, sim.jitter, sim.loss);
+  }
+}
+
+/* The simulated packets whose time has come (all of them when ALL). */
+static void sim_flush(int all) {
+  uint64_t now = now_ms();
+  int k = 0;
+
+  for (int i = 0; i < sim.n; i++) {
+    if (all || sim.q[i].at <= now) {
+      send_now(&sim.q[i].to, sim.q[i].data, sim.q[i].len);
+    } else {
+      if (k != i) {
+        sim.q[k] = sim.q[i];
+      }
+      k++;
+    }
+  }
+  sim.n = k;
+}
+
+static void send_to(const struct sockaddr_in *to, const unsigned char *buf,
+                    int len) {
+  int j;
+
+  if (!sim.on) {
+    send_now(to, buf, len);
+    return;
+  }
+  if ((int)(sim_rand() % 100) < sim.loss) {
+    return;
+  }
+  if (sim.n == MP_SIM_QUEUE || len > MP_PACKET_MAX) {
+    send_now(to, buf, len);
+    return;
+  }
+  j = sim.jitter > 0 ? (int)(sim_rand() % (unsigned)(2 * sim.jitter + 1)) -
+                           sim.jitter
+                     : 0;
+  sim.q[sim.n].at = now_ms() + (uint64_t)(sim.delay + j > 0 ? sim.delay + j : 0);
+  sim.q[sim.n].to = *to;
+  sim.q[sim.n].len = len;
+  memcpy(sim.q[sim.n].data, buf, (size_t)len);
+  sim.n++;
 }
 
 static int put_header(unsigned char *buf, int type) {
@@ -1790,6 +1866,7 @@ static int resolve(const char *address, int port, struct sockaddr_in *out) {
 }
 
 void mp_init(int m, const char *address, int port, const char *name) {
+  sim_init();
   struct sockaddr_in local;
 
   if (m != MODE_HOST && m != MODE_JOIN) {
@@ -1872,6 +1949,9 @@ void mp_frame(void) {
 
   if (mode == MODE_OFF) {
     return;
+  }
+  if (sim.on) {
+    sim_flush(0);
   }
   for (;;) {
     socklen_t fl = sizeof(from);
@@ -2136,6 +2216,7 @@ void mp_shutdown(void) {
       send_to(&host_addr, buf, o);
     }
   }
+  sim_flush(1); /* the goodbye goes now */
   mp_close(sock);
   sock = MP_BAD_SOCKET;
   mode = MODE_OFF;

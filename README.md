@@ -357,9 +357,13 @@ of `src/native/host/main.c`.
 
 - Gnasty Gnorc's chase and defeat, and complete fights against Toasty and
   Metalhead (Jacques and Blowhard were tested through their phases).
-- Play over the internet: all tests ran on one computer, with no network
-  delay or lost packets. Flight levels, bosses and the pause menu are the
-  most sensitive to delay.
+- Play over a real internet connection. The tests ran on one computer, with
+  a simulated network of up to 150 ms each way (give or take 60 ms) and 15%
+  of the packets lost: flight levels, deaths, the pause menu, bosses, egg
+  thieves and joining late all held. To try it yourself, set
+  `SPYROMP_NET_SIM=delay:jitter:loss` (for example `100:40:5`) before
+  starting the game: every packet it sends then leaves DELAY ms late, give
+  or take JITTER ms, and LOSS percent of them are dropped.
 - The player running a boss dying during the fight, and Blowhard's phase
   after a respawn.
 
