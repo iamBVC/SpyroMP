@@ -91,7 +91,8 @@ static void DrawRemoteSpyro(const int *block, const int *flame) {
     MpCopyWords(lflame, flame, MP_FLAME_WORDS);
   }
   RasterizeSpyroModel();
-  DrawSpyroDropShadow();
+  /* No drop shadow: DrawSpyroDropShadow draws from this game's own ground
+     probe, so it would put the shadow under the local dragon. */
   if (flame != 0) {
     if (((const unsigned char *)flame)[MP_FLAME_ACTIVE] != 0) {
       DrawSpyroFlameTrails();

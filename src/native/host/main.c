@@ -159,7 +159,9 @@ int native_vsync_offset(void) { return vsync_offset; }
 int native_hiding_frames(void) { return skipping_intro != 0; }
 
 /* Port A defaults to card1.mcd in the per-user data directory
-   (~/Library/Application Support/SpyroMP/spyro/); "none" removes it. */
+   (%APPDATA%\SpyroMP\spyro\), or card1_mp.mcd there for a game that joins
+   another (its saves hold the group's progress, so a single-player card is
+   never touched); "none" removes it. */
 const char *native_card_path(int port) {
   const char *p = cfg.card[port];
 
@@ -169,7 +171,8 @@ const char *native_card_path(int port) {
     if (dir == NULL) {
       return NULL;
     }
-    snprintf(default_card, sizeof(default_card), "%scard1.mcd", dir);
+    snprintf(default_card, sizeof(default_card), "%s%s", dir,
+             cfg.mp_mode == 2 ? "card1_mp.mcd" : "card1.mcd");
     SDL_free(dir);
     p = cfg.card[0] = default_card;
   }

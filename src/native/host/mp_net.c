@@ -61,7 +61,7 @@ typedef int mp_socket;
 #include "mp_net.h"
 #include "native_host.h"
 
-#define MP_VERSION 4
+#define MP_VERSION 6
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -116,6 +116,7 @@ typedef int mp_socket;
 
 #define GS_GAMEPLAY 0
 #define GS_LEVEL_LOAD 1
+#define GS_GAME_OVER 5
 #define GS_TITLE 13
 
 /* The progress counters, one array: gems [0, 36), dragons [36, 72), eggs
@@ -143,7 +144,9 @@ enum {
   PK_AUTH,
   PK_TRAVEL,
   PK_ACTORS,
-  PK_EVENTS
+  PK_EVENTS,
+  PK_FLIGHT,
+  PK_BOSS
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -211,7 +214,23 @@ static int sent_frame[MP_MAX_ACTORS];
 static unsigned char remote[MP_MAX_ACTORS][MP_ACTOR_REC];
 static int remote_frame[MP_MAX_ACTORS];     /* frame_count when it came, 0 none */
 static int actor_cursor;                    /* mp_actor_in's position */
-enum { EV_HIT = 1, EV_PICKUP = 2, EV_SCENE = 3, EV_MENU = 4 };
+enum { EV_HIT = 1, EV_PICKUP = 2, EV_SCENE = 3, EV_MENU = 4, EV_CLAIM = 5,
+       EV_OWNER = 6 };
+
+/* A boss's inner state (src/native/game/mp/boss.c builds and reads the
+   bytes), from the game that runs it: the latest one per actor, handed to
+   the game once. */
+#define MP_BOSS_MAX 512
+#define MP_BOSS_SLOTS 4
+#define MP_CLAIM_MS 3000 /* a player who hits a boss runs it at least this long */
+static struct {
+  int idx; /* -1 free */
+  int len;
+  int fresh;
+  unsigned char data[MP_BOSS_MAX];
+} boss_in[MP_BOSS_SLOTS];
+static uint64_t claim_until[256];
+static unsigned char is_boss[256]; /* boss.c sends its state each frame */
 /* The pause menu another player last opened (1) or closed (0), -1 when
    none came; older than MP_MENU_MAX_AGE_MS, dropped. */
 #define MP_MENU_MAX_AGE_MS 3000
@@ -506,6 +525,23 @@ static void read_local(Player *p) {
   memcpy(p->name, my_name, MP_NAME_LEN);
   p->level = read_int(ADDR_LEVEL);
   p->gamestate = read_int(ADDR_GAMESTATE);
+  {
+    static int was_dead;
+    int dead = w2c_spyro_native_mp_is_dead(native_instance()) != 0;
+
+    if (dead != was_dead) {
+      if (dead) {
+        printf("mp: died: waiting for the group to leave the level\n");
+      } else {
+        printf("mp: back in the game with %d spare lives\n",
+               read_int(ADDR_EXTRA_LIVES));
+      }
+      was_dead = dead;
+    }
+    if (dead && p->gamestate == GS_GAMEPLAY) {
+      p->gamestate = MP_GS_DEAD; /* waiting for the group (life.c) */
+    }
+  }
   p->health = read_int(ADDR_SPARX_HEALTH);
   p->lives = read_int(ADDR_EXTRA_LIVES);
   memcpy(p->block, psx(ADDR_SPYRO_BLOCK), MP_SPYRO_BLOCK);
@@ -764,6 +800,12 @@ static void client_progress(int gs) {
     memset(own, 0, sizeof(own));
     adopted = 1;
     printf("mp: took the host's progress\n");
+    /* ... and keeps it on this player's own (multiplayer) card. */
+    if (w2c_spyro_native_mp_save_progress(native_instance()) != 0) {
+      printf("mp: saved the group's progress on this player's card\n");
+    } else {
+      printf("mp: could not save the group's progress on the card\n");
+    }
   }
   track_own();
   for (int i = 0; i < N_COUNTERS; i++) {
@@ -866,14 +908,80 @@ static void build_actor_rec(int i, unsigned char *r) {
   memcpy(r + 48, a + 0x3C, 7); /* anim .. animFlags */
 }
 
+/* Flight levels run on the host's clock: the time left (and its bonus
+   counter) and the run clock, sent by the host every frame and taken by each
+   client in the same flight level while in play. */
+#define ADDR_FLIGHT_BONUS 0x80075908u /* g_nFlightTimeBonus: ends the run */
+#define ADDR_FLIGHT_LEFT 0x80075840u  /* g_nFlightTimeRemaining: the HUD's */
+#define ADDR_FLIGHT_CLOCK 0x800758f4u /* g_nFlightRunClock */
+#define MP_FLIGHT_MAX_AGE_MS 500
+static struct {
+  int16_t level;
+  int32_t v[3];
+  uint64_t ms;
+} flight_in;
+
+static void send_all(const unsigned char *buf, int len);
+
+static int is_flight_level(int level) {
+  return valid_level(level) && level % 10 == 5;
+}
+
+static void flight_frame(int gs) {
+  int level = read_int(ADDR_LEVEL);
+  static const uint32_t addr[3] = {ADDR_FLIGHT_BONUS, ADDR_FLIGHT_LEFT,
+                                   ADDR_FLIGHT_CLOCK};
+
+  if (!is_flight_level(level) || gs != GS_GAMEPLAY) {
+    return;
+  }
+  if (mode == MODE_HOST) {
+    unsigned char buf[32];
+    int o = put_header(buf, PK_FLIGHT);
+    int16_t lv = (int16_t)level;
+
+    memcpy(buf + o, &lv, 2);
+    o += 2;
+    for (int k = 0; k < 3; k++) {
+      int32_t v = read_int(addr[k]);
+
+      memcpy(buf + o, &v, 4);
+      o += 4;
+    }
+    send_all(buf, o);
+  } else if (flight_in.level == level &&
+             now_ms() - flight_in.ms <= MP_FLIGHT_MAX_AGE_MS) {
+    for (int k = 0; k < 3; k++) {
+      write_int(addr[k], flight_in.v[k]);
+    }
+  }
+}
+
+static void take_flight(const unsigned char *buf, int len) {
+  if (len < 6 + 2 + 12) {
+    return;
+  }
+  memcpy(&flight_in.level, buf + 6, 2);
+  memcpy(flight_in.v, buf + 8, 12);
+  flight_in.ms = now_ms();
+}
+
 static void actor_reset(int level) {
   actor_level = level;
   memset(owner, -1, sizeof(owner));
   memset(sent_frame, 0, sizeof(sent_frame));
   memset(remote_frame, 0, sizeof(remote_frame));
+  memset(claim_until, 0, sizeof(claim_until));
+  memset(is_boss, 0, sizeof(is_boss));
+  for (int k = 0; k < MP_BOSS_SLOTS; k++) {
+    boss_in[k].idx = -1;
+    boss_in[k].fresh = 0;
+  }
   n_hits_in = n_pickups_in = 0;
   n_scenes_in = 0; /* a scene is for the level it was started in */
 }
+
+static void add_event(int kind, int idx, uint32_t bits);
 
 /* Who runs each actor: the player in this level nearest to it, kept while
    another is not clearly nearer, so it does not flip back and forth. */
@@ -915,6 +1023,12 @@ static void update_owners(int n) {
       owner[i] = -1;
       continue;
     }
+    if (owner[i] >= 0 && now_ms() < claim_until[i]) {
+      continue; /* a player who just hit it keeps it a while */
+    }
+    if (is_boss[i] && mode != MODE_HOST) {
+      continue; /* the host says who runs a boss (EV_OWNER) */
+    }
     memcpy(&ax, a + 0x0C, 4);
     memcpy(&ay, a + 0x10, 4);
     memcpy(&az, a + 0x14, 4);
@@ -932,7 +1046,20 @@ static void update_owners(int n) {
       }
     }
     /* 1.5^2: the nearest takes over once 1.5 times nearer. */
-    owner[i] = (signed char)(cur >= 0 && cur_d < best_d * 2.25 ? cur : best);
+    {
+      int was = owner[i];
+
+      owner[i] = (signed char)(cur >= 0 && cur_d < best_d * 2.25 ? cur : best);
+      /* The host tells everyone who runs a boss: when that changes, and
+         every second for whoever missed it. */
+      if (is_boss[i] && owner[i] >= 0 &&
+          (owner[i] != was || frame_count % 60 == 0)) {
+        if (owner[i] != was) {
+          printf("mp: %s runs boss %d\n", players[owner[i]].name, i);
+        }
+        add_event(EV_OWNER, i, (uint32_t)owner[i]);
+      }
+    }
   }
 }
 
@@ -1030,10 +1157,25 @@ static void take_events(const unsigned char *buf, int len) {
       printf("mp: %s picked up a gem dropped by actor %d\n",
              players[sender].name, e[3]);
       pickups_in[n_pickups_in++] = e[3];
+    } else if (e[2] == EV_OWNER) {
+      if (bits < MP_MAX_PLAYERS && now_ms() >= claim_until[e[3]]) {
+        if (owner[e[3]] != (signed char)bits) {
+          printf("mp: %s runs boss %d\n", players[bits].name, e[3]);
+        }
+        owner[e[3]] = (signed char)bits;
+      }
+    } else if (e[2] == EV_CLAIM) {
+      printf("mp: %s runs boss %d\n", players[sender].name, e[3]);
+      owner[e[3]] = (signed char)sender;
+      claim_until[e[3]] = now_ms() + MP_CLAIM_MS;
     } else if (e[2] == EV_MENU) {
-      printf("mp: %s %s the pause menu\n", players[sender].name,
-             e[3] ? "opened" : "closed");
-      menu_in = e[3] != 0;
+      static const char *const what[] = {"closed the pause menu",
+                                         "opened the pause menu",
+                                         "flies the course again",
+                                         "leaves the flight level"};
+
+      printf("mp: %s %s\n", players[sender].name, what[e[3] & 3]);
+      menu_in = e[3];
       menu_in_ms = now_ms();
     } else if (e[2] == EV_SCENE && n_scenes_in < MP_SCENE_QUEUE) {
       printf("mp: %s started scene %d (0x%x)\n", players[sender].name, e[3],
@@ -1185,6 +1327,104 @@ int mp_hits_in(int *dst, int max) {
   return n;
 }
 
+void mp_claim(int idx) {
+  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS) {
+    return;
+  }
+  claim_until[idx] = now_ms() + MP_CLAIM_MS;
+  if (owner[idx] != my_id) {
+    printf("mp: running boss %d (hit it)\n", idx);
+    owner[idx] = (signed char)my_id;
+    add_event(EV_CLAIM, idx, 0);
+  }
+}
+
+void mp_boss_out(int idx, const void *data, int len) {
+  unsigned char buf[16 + MP_BOSS_MAX];
+  int16_t lv = (int16_t)read_int(ADDR_LEVEL);
+  uint16_t l16 = (uint16_t)len;
+  int o;
+
+  if (mode != MODE_OFF && idx >= 0 && idx < MP_MAX_ACTORS) {
+    is_boss[idx] = 1;
+  }
+  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
+      owner[idx] != my_id || len <= 0 || len > MP_BOSS_MAX ||
+      lv != actor_level) {
+    return;
+  }
+  o = put_header(buf, PK_BOSS);
+  buf[o++] = (unsigned char)my_id;
+  memcpy(buf + o, &lv, 2);
+  o += 2;
+  buf[o++] = (unsigned char)idx;
+  memcpy(buf + o, &l16, 2);
+  o += 2;
+  memcpy(buf + o, data, (size_t)len);
+  send_all(buf, o + len);
+}
+
+int mp_boss_target(int idx, int *out) {
+  const Player *pl;
+
+  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
+      owner[idx] < 0 || owner[idx] == my_id) {
+    return 0;
+  }
+  pl = &players[owner[idx]];
+  if (!pl->used || !pl->have_state || pl->level != read_int(ADDR_LEVEL) ||
+      pl->gamestate != GS_GAMEPLAY || now_ms() - pl->last_ms > MP_STALE_MS) {
+    return 0;
+  }
+  memcpy(out, pl->block, 16);
+  return 1;
+}
+
+static void take_boss(const unsigned char *buf, int len) {
+  int idx, n, slot = -1, sender = buf[6];
+  uint16_t l16;
+
+  if (!packet_level_ok(buf, len) || sender == my_id || len < 12) {
+    return;
+  }
+  idx = buf[9];
+  memcpy(&l16, buf + 10, 2);
+  n = l16;
+  if (n <= 0 || n > MP_BOSS_MAX || len != 12 + n || owner[idx] == my_id) {
+    return;
+  }
+  for (int k = 0; k < MP_BOSS_SLOTS; k++) {
+    if (boss_in[k].idx == idx) {
+      slot = k;
+      break;
+    }
+    if (slot < 0 && boss_in[k].idx < 0) {
+      slot = k;
+    }
+  }
+  if (slot < 0) {
+    return;
+  }
+  boss_in[slot].idx = idx;
+  boss_in[slot].len = n;
+  boss_in[slot].fresh = 1;
+  memcpy(boss_in[slot].data, buf + 12, (size_t)n);
+}
+
+int mp_boss_in(int *idx, void *dst, int max) {
+  for (int k = 0; k < MP_BOSS_SLOTS; k++) {
+    if (boss_in[k].idx >= 0 && boss_in[k].fresh &&
+        owner[boss_in[k].idx] != my_id && boss_in[k].len <= max &&
+        actor_level == read_int(ADDR_LEVEL)) {
+      boss_in[k].fresh = 0;
+      *idx = boss_in[k].idx;
+      memcpy(dst, boss_in[k].data, (size_t)boss_in[k].len);
+      return boss_in[k].len;
+    }
+  }
+  return 0;
+}
+
 void mp_scene_out(int type, uint32_t bits) {
   if (mode != MODE_OFF && my_id >= 0) {
     printf("mp: started scene %d (0x%x)\n", type, (unsigned)bits);
@@ -1194,8 +1434,8 @@ void mp_scene_out(int type, uint32_t bits) {
 
 void mp_menu_out(int open) {
   if (mode != MODE_OFF && my_id >= 0) {
-    printf("mp: %s the pause menu for everyone\n", open ? "opened" : "closed");
-    add_event(EV_MENU, open != 0, 0);
+    printf("mp: menu choice %d for everyone\n", open);
+    add_event(EV_MENU, open, 0);
   }
 }
 
@@ -1311,12 +1551,15 @@ static void host_packet(const unsigned char *buf, int len,
   }
   case PK_ACTORS:
   case PK_EVENTS:
+  case PK_BOSS:
     if (id < 0 || len < 10 || buf[6] != id) {
       return;
     }
     relay(id, buf, len);
     if (buf[5] == PK_ACTORS) {
       take_actors(buf, len);
+    } else if (buf[5] == PK_BOSS) {
+      take_boss(buf, len);
     } else {
       take_events(buf, len);
     }
@@ -1413,6 +1656,14 @@ static void client_packet(const unsigned char *buf, int len,
   case PK_EVENTS:
     if (len >= 10) {
       take_events(buf, len);
+    }
+    break;
+  case PK_FLIGHT:
+    take_flight(buf, len);
+    break;
+  case PK_BOSS:
+    if (len >= 10) {
+      take_boss(buf, len);
     }
     break;
   case PK_AUTH: {
@@ -1634,7 +1885,92 @@ void mp_frame(void) {
           test_scene = 0;
         }
       }
+      {
+        static int near_at, near_d, near_init;
+
+        if (!near_init) {
+          const char *v = getenv("SPYROMP_TEST_NEAR");
+
+          near_init = 1;
+          near_at = 0;
+          if (v == NULL || sscanf(v, "%d:%d", &near_at, &near_d) != 2) {
+            near_at = 0;
+          }
+        }
+        if (near_at > 0 && native_frames_run() >= near_at &&
+            w2c_spyro_native_mp_test_boss(native_instance(),
+                                          0x10000 + near_d)) {
+          printf("mp: test: next to the boss\n");
+          near_at = -2;
+        } else if (near_at < -1) {
+          if (near_at % 60 == -2) {
+            int sp[3], b = (int)w2c_spyro_native_mp_test_boss(native_instance(), 13);
+            int bp[3] = {0, 0, 0};
+
+            memcpy(sp, psx(0x80078a58u), 12);
+            if (b > 0) {
+              memcpy(bp, psx(actor_addr((b - 1) >> 16)) + 0x0C, 12);
+            }
+            printf("mp: test: dragon %d %d %d boss %d %d %d gs %d\n", sp[0],
+                   sp[1], sp[2], bp[0], bp[1], bp[2], gs);
+          }
+          near_at--;
+        }
+      }
+      if (getenv("SPYROMP_TEST_SCENE") != NULL) {
+        static int last_boss = -1;
+        int b = (int)w2c_spyro_native_mp_test_boss(native_instance(), 13);
+
+        if (b != last_boss) {
+          if (b > 0) {
+            b--;
+            printf("mp: boss %d mode %d word0 %d (owner %d)\n", b >> 16,
+                   (b >> 8) & 0xFF, b & 0xFF, owner[b >> 16]);
+            b++;
+          }
+          last_boss = b;
+        }
+      }
+      if (scene_kind == 15) {
+        w2c_spyro_native_mp_test_boss(native_instance(), 18);
+      }
       if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 15) {
+        /* Keep at the boss: next to it and a hit every SCENE_ARG frames. */
+        if (w2c_spyro_native_mp_test_boss(native_instance(), 0x10000 + 1800) &&
+            w2c_spyro_native_mp_test_boss(native_instance(), 12)) {
+          printf("mp: test boss hit\n");
+        }
+        test_scene += scene_arg > 0 ? scene_arg : 300;
+      } else if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 12) {
+        if (w2c_spyro_native_mp_test_boss(native_instance(), 12)) {
+          printf("mp: test boss hit\n");
+          test_scene = 0;
+        }
+      } else if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 11) {
+        if (w2c_spyro_native_mp_test_thief(native_instance())) {
+          printf("mp: test thief\n");
+          test_scene = 0;
+        }
+      } else if (test_scene > 0 && native_frames_run() >= test_scene &&
+          (scene_kind == 9 || scene_kind == 10)) {
+        if (w2c_spyro_native_mp_test_life(native_instance(), (u32)scene_kind)) {
+          printf("mp: test life %d\n", scene_kind);
+          test_scene = 0;
+        }
+      } else if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind >= 6 && scene_kind <= 8) {
+        if (w2c_spyro_native_mp_test_flight(native_instance(), (u32)scene_kind)) {
+          printf("mp: test flight %d\n", scene_kind);
+          if (scene_arg > 0 && scene_kind == 6) {
+            scene_arg--; /* take ARG more, one a frame */
+          } else {
+            test_scene = 0;
+          }
+        }
+      } else if (test_scene > 0 && native_frames_run() >= test_scene &&
           (scene_kind == 4 || scene_kind == 5)) {
         int done = (int)w2c_spyro_native_mp_test_pause(native_instance(),
                                                        (u32)(scene_kind == 4));
@@ -1664,6 +2000,16 @@ void mp_frame(void) {
     }
     travel(gs);
     actors_frame(gs);
+    flight_frame(gs);
+    {
+      static int eggs = -1;
+      int now_eggs = read_int(ADDR_TOTAL_EGGS);
+
+      if (eggs >= 0 && now_eggs != eggs) {
+        printf("mp: eggs recovered: %d\n", now_eggs);
+      }
+      eggs = now_eggs;
+    }
   }
   if (my_id >= 0) {
     read_local(&players[my_id]);
@@ -1828,6 +2174,27 @@ const char *mp_status(void) {
     }
   }
   return status;
+}
+
+int mp_living_others(void) {
+  int n = 0, level = read_int(ADDR_LEVEL);
+  uint64_t now = now_ms();
+
+  if (mode == MODE_OFF || my_id < 0) {
+    return -1;
+  }
+  for (int i = 0; i < MP_MAX_PLAYERS; i++) {
+    const Player *p = &players[i];
+
+    if (i == my_id || !p->used || !p->have_state ||
+        now - p->last_ms > MP_STALE_MS || p->level != level ||
+        p->gamestate == MP_GS_DEAD || p->gamestate == GS_GAME_OVER ||
+        p->gamestate == GS_TITLE) {
+      continue;
+    }
+    n++;
+  }
+  return n;
 }
 
 int mp_players(MpPlayerInfo *out, int max) {

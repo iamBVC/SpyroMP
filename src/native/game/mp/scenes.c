@@ -47,7 +47,20 @@ extern int g_nActorCutsceneDialogVariant;
 extern struct Actor *g_pActorCutsceneActor;
 extern int g_anDragonRescueBlock[];
 
-enum { SC_RESCUE = 1, SC_TALK = 2, SC_ENDING = 3 };
+enum {
+  SC_RESCUE = 1,
+  SC_TALK = 2,
+  SC_ENDING = 3,
+  SC_FLIGHT_TARGET = 4, /* flight.c */
+  SC_FLIGHT_END = 5
+};
+int MpTakeRemoteFlightTarget(unsigned int bits); /* flight.c */
+int MpEndRemoteFlightRun(void);
+void MpFlightFrame(void);
+int MpSyncFlightResults(int prev_gs, int menu_value);
+void MpLifeFrame(void); /* life.c */
+void MpLifeGameplayFrame(void);
+void MpCheckEggs(void); /* actors.c */
 /* Spyro's head-look vector (the Spyro block's +0x1A4, SpyroObj.headLook). */
 #define MP_SPY_HEAD_LOOK ((int *)(0x80078a58 + 0x1A4))
 /* SC_TALK's bits: the talker's actor index, the page, then 2 bits per world
@@ -212,6 +225,12 @@ void MpSyncScenes(void) {
     return;
   }
   s_remote_talk = 0;
+  MpFlightFrame();
+  MpCheckEggs();
+  MpLifeGameplayFrame();
+  if (g_nGamestate != GS_GAMEPLAY) {
+    return; /* respawned: nobody was left alive */
+  }
   /* A scene started below is another player's: not sent back. */
   s_was_in_play = 0;
   while (s_n_rescues > 0) {
@@ -238,6 +257,12 @@ void MpSyncScenes(void) {
       break;
     case SC_ENDING:
       started = PlayEnding(ev[1]);
+      break;
+    case SC_FLIGHT_TARGET:
+      MpTakeRemoteFlightTarget(ev[1]);
+      break;
+    case SC_FLIGHT_END:
+      started = MpEndRemoteFlightRun();
       break;
     }
     if (started && g_nGamestate != GS_GAMEPLAY) {
@@ -320,6 +345,7 @@ static void ClosePauseMenus(void) {
 void MpSyncPause(void) {
   int gs = g_nGamestate, v;
 
+  MpLifeFrame();
   if (s_prev_gs == GS_GAMEPLAY && gs == GS_PAUSE_MENU) {
     host_mp_menu_out(1);
     s_shared_pause = 1;
@@ -336,6 +362,9 @@ void MpSyncPause(void) {
   }
 
   v = host_mp_menu_next();
+  if (MpSyncFlightResults(s_prev_gs, v)) {
+    v = -1; /* a flight results choice, not the pause menu's */
+  }
   if (v == 1 && gs == GS_GAMEPLAY && g_nCinematicActive == 0) {
     EnterPauseMenu(1);
     s_shared_pause = 1;

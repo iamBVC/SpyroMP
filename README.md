@@ -215,6 +215,37 @@ Each run writes its full output to `logs\<script>_<date>_<time>.log`
 | collected gems and defeated enemies | the last checkpoint reached |
 | freed dragons (the statue disappears for everyone) | the camera and the controls |
 | the current level (the group travels together) | the memory card |
+| dialogues, dragon rescues and the endings (they play for everyone) | |
+| the pause menu (it opens and closes for everyone in play) | |
+| flight levels: the clock, the targets and the results | |
+| bosses: their phase, health, moves and camera shots | |
+
+**Flight levels.** The group flies together on the host's clock. A target
+one player takes (a ring, arch, boat, plane or chest) is taken for everyone.
+When the run ends for one player (time up, a crash, or the victory lap), it
+ends for everyone with the same results, and the choice made there (try
+again, or leave) is everyone's.
+
+**Dying.** In a level, a player who dies while someone else in the level is
+still alive does not respawn: their dragon disappears and they wait (the
+player list shows them as `DEAD`). When the group leaves the level they come
+back with 1 spare life. If nobody in the level is left alive, they respawn at
+the checkpoint as usual, without losing a life.
+
+**Bosses.** A boss goes after the nearest player: that player's game runs it
+and the others follow it move by move, so everyone sees the same fight and
+the same defeat. A player who hits the boss takes it over for a few seconds,
+so the hit is judged from where they stand (behind Doctor Shemp, in
+Blowhard's sight). The boss's shots and rocks fly in every game, and they hurt
+any player they reach.
+
+**Eggs.** An egg thief caught by one player is caught for everyone, and the
+egg counts once, for the group.
+
+**Saves.** Each player saves only on their own memory card. A game that joins
+another uses `card1_mp.mcd` (next to the usual `card1.mcd`, in
+`%APPDATA%\SpyroMP\spyro\`) and saves the group's progress there as soon as
+it has taken it, so single-player saves are never touched.
 
 ## Configuration
 
@@ -293,10 +324,8 @@ of `src/native/host/main.c`.
 
 ## Known limitations
 
-- Dialogues and cutscenes are not coordinated: while one player is in one, the
-  others keep playing.
-- Flight levels, game over and the pause menu have not been tested in
-  multiplayer.
+- In a boss fight, a player far from the one the boss goes after does not
+  get the camera shots and does not freeze while they play.
 - If the host quits, the game ends for everyone; there is no host migration.
 - Only the USA release of the disc is supported.
 

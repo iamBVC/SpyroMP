@@ -329,6 +329,11 @@ u32 w2c_host_mp_sound_in(struct w2c_host *h, u32 slot, u32 buf, u32 max) {
   return (u32)mp_sound_in((int)slot, (uint32_t *)PTR(buf), (int)max);
 }
 
+u32 w2c_host_mp_living_others(struct w2c_host *h) {
+  (void)h;
+  return (u32)mp_living_others();
+}
+
 void w2c_host_mp_menu_out(struct w2c_host *h, u32 open) {
   (void)h;
   mp_menu_out((int)open);
@@ -355,6 +360,34 @@ u32 w2c_host_mp_scene_next(struct w2c_host *h, u32 out) {
   ((u32 *)PTR(out))[0] = (u32)type;
   ((u32 *)PTR(out))[1] = bits;
   return 1;
+}
+
+void w2c_host_mp_claim(struct w2c_host *h, u32 idx) {
+  (void)h;
+  mp_claim((int)idx);
+}
+
+void w2c_host_mp_boss_out(struct w2c_host *h, u32 idx, u32 data, u32 len) {
+  (void)h;
+  if (len <= 4096) {
+    mp_boss_out((int)idx, PTR(data), (int)len);
+  }
+}
+
+u32 w2c_host_mp_boss_target(struct w2c_host *h, u32 idx, u32 out) {
+  (void)h;
+  return (u32)mp_boss_target((int)idx, (int *)PTR(out));
+}
+
+u32 w2c_host_mp_boss_in(struct w2c_host *h, u32 idx_out, u32 buf, u32 max) {
+  int idx = -1, n;
+
+  (void)h;
+  n = mp_boss_in(&idx, PTR(buf), (int)max);
+  if (n > 0) {
+    ((u32 *)PTR(idx_out))[0] = (u32)idx;
+  }
+  return (u32)n;
 }
 
 u32 w2c_host_mp_max_players(struct w2c_host *h) {

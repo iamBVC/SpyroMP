@@ -462,7 +462,11 @@ static void draw_players(void) {
                                     : ImVec4(0.80f, 0.82f, 0.90f, 1),
                          "%s%s", p->name, p->host ? " *" : "");
       ImGui::TableNextColumn();
-      ImGui::TextColored(health_color(p->health), "HP %d", p->health);
+      if (p->gamestate == MP_GS_DEAD) {
+        ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1), "DEAD");
+      } else {
+        ImGui::TextColored(health_color(p->health), "HP %d", p->health);
+      }
       ImGui::TableNextColumn();
       ImGui::Text("x%d", p->lives);
     }

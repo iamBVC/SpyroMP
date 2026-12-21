@@ -63,6 +63,9 @@
 #include "emit_record.h"
 #include "cd_stream.h"
 #include "hud_counter.h"
+#ifdef __psyz
+void MpBossBegin(Actor *actor);
+#endif
 
 /* ANIM_ADVANCE / ENTER_POSE (level_update_actors_macros.h) rate. */
 #define ANIM_RATE16 sixteen
@@ -113,6 +116,9 @@ void Level4_UpdateActors(void) {
 
   /* Visit every actor on the list; dormant ones (state >= 0x80) are skipped. */
   while (actor = *actorList++) {
+#ifdef __psyz
+    MpBossBegin(actor); /* src/native/game/mp/boss.c */
+#endif
     sixteen = 0x10;
     oneq = 1;
     one = 1;

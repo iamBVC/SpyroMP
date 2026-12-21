@@ -15,6 +15,8 @@
 #include "gamestate.h"
 #include "globals.h"
 #include "level_id.h"
+#include "memcard.h"
+#include "save_game.h"
 
 void MpRemoteRescue(int idx); /* scenes.c */
 
@@ -152,4 +154,57 @@ __attribute__((export_name("native_mp_follow"))) int native_mp_follow(int level)
   g_nSkipGamestateDraw = 1;
   g_nNextLevelId = level;
   return 1;
+}
+
+/* --- the client's save ---------------------------------------------------- */
+
+extern int MemCardCreateFile(int chan, char *name, int blocks);
+extern int g_nSaveSlotLoaded; /* main_shared.h */
+extern int ReadRootCounter2(void);
+extern unsigned char g_abSaveFileHeaderTemplate[512]; /* main data, 0x8006f494 */
+
+/* Called by the host once a joining game has taken the group's progress:
+   saves it to this player's own card (a multiplayer card, see native_card_path
+   in main.c), in the slot this game loaded, or else in slot 1 of the save file
+   (made as the title screen makes it when the card has none). Later saves
+   from the save menu go to the same slot. 1 when saved. */
+__attribute__((export_name("native_mp_save_progress"))) int
+native_mp_save_progress(void) {
+  static MemCardSaveFile file;
+  int cmd, res = McErrNone;
+
+  if (g_nSaveSlotLoaded == 0) {
+    int tag;
+
+    MemCardRead(0, g_szMemCardSaveName, &file.header, 0, sizeof(file.header));
+    MemCardSync(1, &cmd, &res);
+    if (res == McErrNone) {
+      tag = file.header.clut[15];
+    } else {
+      if (MemCardCreateFile(0, g_szMemCardSaveName, 1) != McErrNone) {
+        return 0;
+      }
+      CopyWords(&file, g_abSaveFileHeaderTemplate,
+                sizeof(g_abSaveFileHeaderTemplate));
+      tag = ReadRootCounter2() & 0xFFFF;
+      file.header.clut[15] = (unsigned short)tag;
+      for (int i = 0; i < 3; i++) {
+        BuildSaveGameBuffer((unsigned char *)&file.saves[i]);
+      }
+      MemCardWrite(0, g_szMemCardSaveName, &file, 0, sizeof(file));
+      MemCardSync(1, &cmd, &res);
+      if (res != McErrNone) {
+        return 0;
+      }
+    }
+    g_nSaveSlotLoaded = 1;
+    g_nSaveSlotSelected = 0; /* port A */
+    g_nSaveSlotIndex = 0;
+    g_nSaveFileTag = tag;
+  }
+  BuildSaveGameBuffer((unsigned char *)&file.saves[0]);
+  MemCardWrite(g_nSaveSlotSelected, g_szMemCardSaveName, &file.saves[0],
+               MEMCARD_SAVE_OFFSET(g_nSaveSlotIndex), SAVE_IMAGE_BYTES);
+  MemCardSync(1, &cmd, &res);
+  return res == McErrNone;
 }

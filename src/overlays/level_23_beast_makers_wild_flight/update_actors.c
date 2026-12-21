@@ -37,6 +37,12 @@
 #include "level_sfx.h"
 #include "level_id.h"
 #include "emit_record.h"
+#ifdef __psyz
+/* Multiplayer: a flight target taken here is taken for every player
+   (src/native/game/mp/flight.c). */
+void MpTallyFlightTarget(Actor *actor, int cls);
+#define TallyFlightTarget(cls) MpTallyFlightTarget(actor, (cls))
+#endif
 
 /* ANIM_ADVANCE / ENTER_POSE (level_update_actors_macros.h) rate. */
 #define ANIM_RATE16 0x10

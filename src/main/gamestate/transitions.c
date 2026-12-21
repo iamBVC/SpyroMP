@@ -460,7 +460,16 @@ void ExitSubMenuToTitle(void) {
 
 /* On death: spend a life and go to the respawn gamestate (4); with no lives
    left, go to game-over (5). Either way reset the gameplay draw cursor. */
+#ifdef __psyz
+int MpOnDeath(void); /* src/native/game/mp/life.c */
+#endif
+
 void TriggerRespawnOrGameOver(void) {
+#ifdef __psyz
+  if (MpOnDeath()) {
+    return; /* waits for the group */
+  }
+#endif
   if (g_nExtraLives != 0) {
     g_nExtraLives--;
     g_nGamestate = GS_RESPAWN;

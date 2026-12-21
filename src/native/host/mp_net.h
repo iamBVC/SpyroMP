@@ -52,6 +52,14 @@ int mp_remote_block(int slot, void *dst);
    group's level, which a client waiting at boot starts in; else 0. */
 int mp_join_level(void);
 
+/* A player waiting for the group after dying (src/native/game/mp/life.c),
+   reported in place of its gamestate. */
+#define MP_GS_DEAD 0x40
+
+/* Players other than this one in its level and alive: -1 when not in a
+   multiplayer game. */
+int mp_living_others(void);
+
 /* The pause menu, opened and closed for everyone (scenes.c): mp_menu_out
    tells the others this game opened (1) or closed (0) it; mp_menu_next gives
    what another player last did (1/0), or -1. */
@@ -62,6 +70,18 @@ int mp_menu_next(void);
    mp_scene_out tells the others this game started one; mp_scene_next hands
    over, oldest first, one another player started in this level (1), or 0.
    TYPE and BITS are scenes.c's. */
+/* Bosses (src/native/game/mp/boss.c): mp_claim makes this game the one that
+   runs actor IDX for a while (its dragon hit it); mp_boss_out sends its inner
+   state when this game runs it; mp_boss_in hands over, once each, the latest
+   one another player sent (its length, 0 for none). */
+void mp_claim(int idx);
+void mp_boss_out(int idx, const void *data, int len);
+int mp_boss_in(int *idx, void *dst, int max);
+/* The dragon the boss in actor IDX goes after when another game runs it:
+   that player's position and facing (16 bytes of its Spyro block), 1; 0
+   when this game runs it or that player is not in play here. */
+int mp_boss_target(int idx, int *out);
+
 void mp_scene_out(int type, uint32_t bits);
 int mp_scene_next(int *type, uint32_t *bits);
 
