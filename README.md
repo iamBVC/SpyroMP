@@ -242,7 +242,9 @@ any player they reach.
 **Joining late.** A player who joins, arrives in a level later than the
 others, or respawns, finds the actors the group defeated in this visit of
 the level gone (after a few seconds), and a boss at the point the group
-reached.
+reached. A defeated enemy whose gems nobody has picked up yet leaves them
+in every game, so anyone can pick them up; they then count for the group
+and go from the other games.
 
 **Eggs.** An egg thief caught by one player is caught for everyone, and the
 egg counts once, for the group.

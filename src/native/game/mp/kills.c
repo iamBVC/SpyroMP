@@ -8,7 +8,10 @@
  *
  * A defeat seen together (a shared hit, actors.c) plays here as well, with
  * its death and its drop: an actor is only taken out once another player's
- * bit has stood for MP_KILL_WAIT frames and this game still has it. */
+ * bit has stood for MP_KILL_WAIT frames and this game still has it. One
+ * taken out leaves its gems here too, unless the group already has them, so
+ * any player can pick them up (a pickup takes them out of the other games,
+ * actors.c, and counts for the group). */
 
 #include "actor_type.h"
 #include "funcs.h"
@@ -31,6 +34,20 @@ static int s_level = -1;
 static int s_clock;
 static int s_since[256]; /* frame another player's bit was first seen, 0 none */
 
+/* Leaves the gems a defeated actor drops, when it has some the group has
+   not picked up yet (the level's kill table has that bit once they are). */
+static int DropGems(Actor *a, int idx) {
+  int kind = a->dropKind & 0x7F;
+
+  if (kind < ACTOR_TYPE_GEM_1 || kind > ACTOR_TYPE_GEM_25 ||
+      (a->killGroup & ACTOR_KILL_DROPPED) != 0 ||
+      (g_anLevelKillBitmapTable[g_nLevelIndex * 8 + (idx >> 5)] &
+       (1 << (idx & 31))) != 0) {
+    return 0;
+  }
+  return SpawnActorDeathDrop(a, DROP_HOP, 0, 0) != 0;
+}
+
 static int IsFlightLevel(int level) {
   return level % 10 == 5 && level >= 10 && level < 70;
 }
@@ -39,7 +56,7 @@ static int IsFlightLevel(int level) {
 void MpSyncKills(void) {
   unsigned int others[8];
   Actor *a;
-  int i, taken = 0;
+  int i, taken = 0, gems = 0;
 
   if (g_nActiveLevelId != s_level) {
     s_level = g_nActiveLevelId;
@@ -79,12 +96,15 @@ void MpSyncKills(void) {
     s_since[i] = 0;
     MarkActorLiveKill(a);
     if (a->mode < ACTOR_MODE_DORMANT && !MpIsBoss(a)) {
+      gems += DropGems(a, i);
       DespawnActorRecord(a);
       taken++;
     }
   }
   if (taken > 0) {
-    printf("mp: %d actors the group defeated are gone here too\n", taken);
+    printf("mp: %d actors the group defeated are gone here too (%d left "
+           "their gems)\n",
+           taken, gems);
   }
 }
 
@@ -107,4 +127,26 @@ native_mp_test_kills(void) {
     }
   }
   return n;
+}
+
+/* Test hook (SPYROMP_TEST_SCENE=frame:17:0): picks up the first gem an enemy
+   dropped, as this game's dragon would; its dropper's index, or -1. */
+__attribute__((export_name("native_mp_test_pick"))) int
+native_mp_test_pick(void) {
+  Actor *a;
+
+  if (g_nGamestate != GS_GAMEPLAY) {
+    return -1;
+  }
+  for (a = g_pActorPoolDynBase; a->mode != ACTOR_MODE_END; a++) {
+    if (a->mode < ACTOR_MODE_DORMANT && a->type >= ACTOR_TYPE_GEM_1 &&
+        a->type <= ACTOR_TYPE_GEM_25) {
+      int dropper = a->poolIndex;
+
+      CollectPickupActor(a);
+      DespawnActorRecord(a);
+      return dropper;
+    }
+  }
+  return -1;
 }

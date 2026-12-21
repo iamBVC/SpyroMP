@@ -2006,6 +2006,12 @@ void mp_frame(void) {
         }
       }
       if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 17) {
+        printf("mp: test: picked up the gem of actor %d\n",
+               (int)w2c_spyro_native_mp_test_pick(native_instance()));
+        test_scene = 0;
+      }
+      if (test_scene > 0 && native_frames_run() >= test_scene &&
           scene_kind == 16) {
         printf("mp: test: flamed %d actors\n",
                (int)w2c_spyro_native_mp_test_kills(native_instance()));
