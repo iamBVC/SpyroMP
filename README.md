@@ -326,8 +326,33 @@ of `src/native/host/main.c`.
 
 - In a boss fight, a player far from the one the boss goes after does not
   get the camera shots and does not freeze while they play.
+- Actors spawned during play (shots, rocks, platforms, enemies that other
+  enemies release) are not shared: each game has its own. This is fine for
+  bosses, but where an enemy spawns others, players may see different ones.
+- World animations (doors, platforms, moving scenery) are only shared when
+  an event that is shared starts them (a defeated enemy, a scene). One that
+  starts in another way may be open for one player and closed for another.
+- A player who joins during a level gets the group's progress, but not the
+  state of that level (enemies already defeated, a boss halfway through).
+- If a player disconnects during a boss fight, another takes the boss over
+  only after about a second.
 - If the host quits, the game ends for everyone; there is no host migration.
+- Only the pause menu is shared. The inventory and save menus are each
+  player's own, and choosing to quit to the title from the pause menu has
+  not been tested with others still playing.
+- There is no game over in multiplayer: when nobody in the level is alive,
+  players respawn at the checkpoint without losing a life.
 - Only the USA release of the disc is supported.
+
+### Not yet tested
+
+- Gnasty Gnorc's chase and defeat, and complete fights against Toasty and
+  Metalhead (Jacques and Blowhard were tested through their phases).
+- Play over the internet: all tests ran on one computer, with no network
+  delay or lost packets. Flight levels, bosses and the pause menu are the
+  most sensitive to delay.
+- The player running a boss dying during the fight, and Blowhard's phase
+  after a respawn.
 
 ## Credits
 
