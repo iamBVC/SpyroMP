@@ -6,7 +6,11 @@
    (mp_net.c reports him dead, so the others do not draw him and he runs no
    actors). When the group leaves the level he comes back, with 1 spare life.
    If nobody in the level is left alive, he respawns at the checkpoint as the
-   game does, without losing a life. */
+   game does, without losing a life.
+
+   There is no game over: a player who would get one (the last in the level
+   to die, with no spare life left) respawns at the checkpoint with 1 spare
+   life, and so does a waiting one with none left. */
 
 #include "actor.h"
 #include "funcs.h"
@@ -17,9 +21,14 @@
 
 __attribute__((import_module("host"), import_name("mp_living_others")))
 int host_mp_living_others(void);
+__attribute__((import_module("host"), import_name("mp_others_respawning")))
+int host_mp_others_respawning(void);
 
-#define MP_ALL_DEAD_FRAMES 120 /* nobody alive this long: respawn */
+/* Nobody alive this long (the others dead, or gone): respawn too. */
+#define MP_ALL_DEAD_FRAMES 60
 #define MP_REVIVED_LIVES 1
+
+int printf(const char *fmt, ...);
 
 extern int g_nSpyroAirborneFrames;
 
@@ -40,7 +49,17 @@ int MpOnDeath(void) {
   if (s_dead) {
     return 1; /* held already: a hazard or fall check firing again */
   }
-  if (s_respawning || g_nFlightLevelActive || host_mp_living_others() <= 0) {
+  if (s_respawning || g_nFlightLevelActive) {
+    return 0;
+  }
+  if (host_mp_living_others() <= 0) {
+    if (host_mp_living_others() == 0 && g_nExtraLives == 0) {
+      /* The last in the level, with no life left: no game over in a group
+         game, the respawn leaves 1. */
+      printf("mp: out of lives: back at the checkpoint with %d\n",
+             MP_REVIVED_LIVES);
+      g_nExtraLives = MP_REVIVED_LIVES + 1;
+    }
     return 0;
   }
   s_dead = 1;
@@ -52,9 +71,9 @@ int MpOnDeath(void) {
   return 1;
 }
 
-static void Revive(void) {
+static void Revive(int lives) {
   s_dead = 0;
-  g_nExtraLives = MP_REVIVED_LIVES;
+  g_nExtraLives = lives;
   g_nSparxHealth = SPARX_GOLD;
   g_nSparxHealthStash = SPARX_GOLD;
   g_nSpyroDrawSuppressed = 0;
@@ -69,7 +88,7 @@ void MpLifeFrame(void) {
   /* The group left: a level load (or any other level) brings him back. */
   if (g_nGamestate == GS_LEVEL_LOAD || g_nActiveLevelId != s_dead_level ||
       g_nGamestate == GS_TITLE) {
-    Revive();
+    Revive(MP_REVIVED_LIVES);
   }
 }
 
@@ -84,15 +103,26 @@ void MpLifeGameplayFrame(void) {
     }
     return;
   }
-  if (host_mp_living_others() > 0) {
+  /* The last one alive died and respawns (or is gone): everyone does. */
+  if (host_mp_others_respawning() > 0) {
+    s_alone_frames = MP_ALL_DEAD_FRAMES;
+  } else if (host_mp_living_others() > 0) {
     s_alone_frames = 0;
-  } else if (++s_alone_frames >= MP_ALL_DEAD_FRAMES) {
-    /* Nobody left: back at the checkpoint, the life it costs given back. */
-    Revive();
-    g_nExtraLives++;
+  } else {
+    s_alone_frames++;
+  }
+  if (s_alone_frames >= MP_ALL_DEAD_FRAMES) {
+    /* Nobody left: back at the checkpoint, the life it costs given back
+       (and 1, if there was none left). */
+    Revive((g_nExtraLives > MP_REVIVED_LIVES ? g_nExtraLives
+                                             : MP_REVIVED_LIVES) +
+           1);
     s_respawning = 1;
     TriggerRespawnOrGameOver();
     s_respawning = 0;
+    printf("mp: nobody left alive: back at the checkpoint with %d spare "
+           "lives\n",
+           g_nExtraLives);
     return;
   }
   g_anSpyroWorldPos[0] = s_pos[0];
@@ -105,14 +135,18 @@ void MpLifeGameplayFrame(void) {
                          SPYRO_RQ_FORCE_STATE | SPYRO_RQ_NO_CLIP;
 }
 
-/* Test hook (SPYROMP_TEST_SCENE=frame:9:0 dies, frame:10:0 leaves the level
-   for its world's home as its exit does). 1 when done. */
+/* Test hook (SPYROMP_TEST_SCENE=frame:9:0 dies, frame:19:0 dies with no
+   spare life left, frame:10:0 leaves the level for its world's home as its
+   exit does). 1 when done. */
 __attribute__((export_name("native_mp_test_life"))) int
 native_mp_test_life(int kind) {
   if (g_nGamestate != GS_GAMEPLAY) {
     return 0;
   }
-  if (kind == 9) {
+  if (kind == 9 || kind == 19) {
+    if (kind == 19) {
+      g_nExtraLives = 0;
+    }
     g_nSparxHealth = SPARX_GONE;
     TriggerRespawnOrGameOver();
     return 1;
