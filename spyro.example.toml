@@ -55,6 +55,10 @@ mode = "off"           # "off", "host" (others join you) or "join"
 # address = "1.2.3.4"  # "join": the host's IP or name, optionally "ip:port"
 port = 47300           # UDP; the host must let it through (router / firewall)
 # name = "Spyro"       # shown in the player list (default: your Windows user)
+voice = true           # proximity voice chat; false: neither sent nor heard
+voice_key = "v"        # turns the microphone on and off (it starts off)
+voice_volume = 1.0     # the other players' voices, 0..4
+# voice_mic = "Headset" # part of the microphone's name (default: Windows' own)
 
 [debug]
 fast = false       # true: no 59.94 Hz frame limiter

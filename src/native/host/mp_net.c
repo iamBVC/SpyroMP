@@ -63,6 +63,7 @@ typedef int mp_socket;
 #define mp_close close
 #endif
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,8 +72,9 @@ typedef int mp_socket;
 
 #include "mp_net.h"
 #include "native_host.h"
+#include "voice.h"
 
-#define MP_VERSION 9
+#define MP_VERSION 10
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -167,7 +169,8 @@ enum {
   PK_PING,
   PK_PONG,
   PK_LEVEL,
-  PK_SPAWNED
+  PK_SPAWNED,
+  PK_VOICE
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -1912,6 +1915,106 @@ static void refused(const unsigned char *buf, int len,
          host_build[0] ? host_build : "older", MP_BUILD_LEN, my_build);
 }
 
+/* --- voice chat (voice.c) --------------------------------------------------
+
+   PK_VOICE: the speaker's id, then voice.c's payload. The host passes it on
+   only to the players who can hear the speaker, so voices cost nothing
+   between dragons far apart or in different levels. */
+
+/* World units: a voice is at its loudest up to NEAR and gone at FAR. The host
+   sends a little further, for a listener who is getting closer. */
+#define VOICE_NEAR 5000.0
+#define VOICE_FAR 40000.0
+#define VOICE_SEND (VOICE_FAR * 1.15)
+#define VOICE_STALE_MS 3000
+#define ADDR_CAMERA_POS 0x80076df8u /* g_anCameraPos */
+#define ADDR_CAMERA_YAW 0x80076e20u /* g_nCameraEulerYaw, 0x1000 a turn */
+
+/* How far apart two players' dragons are; -1 when they are not in the same
+   place (another level, the title screen, no news of one). */
+static double voice_distance(int a, int b) {
+  const Player *p = &players[a], *q = &players[b];
+  uint64_t now = now_ms();
+  double sum = 0;
+
+  if (a == b || !p->used || !q->used || !p->have_state || !q->have_state ||
+      p->level != q->level || p->gamestate == GS_TITLE ||
+      q->gamestate == GS_TITLE ||
+      (a != my_id && now - p->last_ms > VOICE_STALE_MS) ||
+      (b != my_id && now - q->last_ms > VOICE_STALE_MS)) {
+    return -1;
+  }
+  for (int i = 0; i < 3; i++) {
+    int32_t u, v;
+
+    memcpy(&u, p->block + 4 * i, 4);
+    memcpy(&v, q->block + 4 * i, 4);
+    sum += ((double)u - v) * ((double)u - v);
+  }
+  return sqrt(sum);
+}
+
+/* The host: SPEAKER's packet to the clients in earshot. */
+static void voice_relay(int speaker, const unsigned char *buf, int len) {
+  for (int i = 1; i < MP_MAX_PLAYERS; i++) {
+    if (i != speaker && players[i].used) {
+      double d = voice_distance(speaker, i);
+
+      if (d >= 0 && d < VOICE_SEND) {
+        send_to(&players[i].addr, buf, len);
+      }
+    }
+  }
+}
+
+void mp_voice_out(const void *data, int len) {
+  unsigned char buf[MP_PACKET_MAX];
+  int o;
+
+  if (mode == MODE_OFF || my_id < 0 || len > MP_PACKET_MAX - 16) {
+    return;
+  }
+  o = put_header(buf, PK_VOICE);
+  buf[o++] = (unsigned char)my_id;
+  memcpy(buf + o, data, (size_t)len);
+  if (mode == MODE_HOST) {
+    voice_relay(my_id, buf, o + len);
+  } else {
+    send_to(&host_addr, buf, o + len);
+  }
+}
+
+int mp_voice_gains(int slot, float *left, float *right) {
+  int32_t pos[2], cam[2];
+  int16_t yaw;
+  double d, gain, side;
+
+  *left = *right = 0;
+  if (mode == MODE_OFF || my_id < 0 || slot < 0 || slot >= MP_MAX_PLAYERS ||
+      (d = voice_distance(slot, my_id)) < 0 || d >= VOICE_FAR) {
+    return 0;
+  }
+  gain = d <= VOICE_NEAR ? 1 : (VOICE_FAR - d) / (VOICE_FAR - VOICE_NEAR);
+  gain *= gain;
+  /* The bearing from the camera, as the game's own mixer takes it
+     (ComputeVoicePanAndFalloff): a quarter turn up from the yaw is left. */
+  memcpy(pos, players[slot].block, sizeof(pos));
+  memcpy(cam, psx(ADDR_CAMERA_POS), sizeof(cam));
+  memcpy(&yaw, psx(ADDR_CAMERA_YAW), sizeof(yaw));
+  side = sin(atan2((double)pos[1] - cam[1], (double)pos[0] - cam[0]) -
+             yaw * (6.283185307179586 / 4096));
+  /* The far ear still hears a third of it. */
+  *left = (float)(gain * (side < 0 ? 1 + side * 0.67 : 1));
+  *right = (float)(gain * (side > 0 ? 1 - side * 0.67 : 1));
+  return 1;
+}
+
+static void take_voice(const unsigned char *buf, int len) {
+  if (len == 7 + VOICE_BYTES && buf[6] < MP_MAX_PLAYERS && buf[6] != my_id) {
+    voice_receive(buf[6], buf + 7);
+  }
+}
+
 static void host_packet(const unsigned char *buf, int len,
                         const struct sockaddr_in *from) {
   unsigned char out[16];
@@ -1992,6 +2095,13 @@ static void host_packet(const unsigned char *buf, int len,
       take_events(buf, len);
     }
     break;
+  case PK_VOICE:
+    if (id < 0 || len != 7 + VOICE_BYTES || buf[6] != id) {
+      return;
+    }
+    voice_relay(id, buf, len);
+    take_voice(buf, len);
+    break;
   case PK_PROGRESS: {
     uint32_t key;
     uint16_t c[N_COUNTERS];
@@ -2037,6 +2147,7 @@ static void host_packet(const unsigned char *buf, int len,
   case PK_BYE:
     if (id >= 0) {
       printf("mp: %s left\n", players[id].name);
+      voice_forget(id);
       players[id].used = 0;
       players[id].have_state = 0;
       /* Tell the others, so the dragon goes at once. */
@@ -2134,6 +2245,9 @@ static void client_packet(const unsigned char *buf, int len,
       take_spawned(buf, len);
     }
     break;
+  case PK_VOICE:
+    take_voice(buf, len);
+    break;
   case PK_AUTH: {
     int16_t gl;
 
@@ -2151,6 +2265,7 @@ static void client_packet(const unsigned char *buf, int len,
   }
   case PK_BYE:
     if (len >= 7 && buf[6] < MP_MAX_PLAYERS) {
+      voice_forget(buf[6]);
       players[buf[6]].used = 0;
       players[buf[6]].have_state = 0;
     }
@@ -2316,6 +2431,7 @@ void mp_frame(void) {
     for (int i = 1; i < MP_MAX_PLAYERS; i++) {
       if (players[i].used && now - players[i].last_ms > MP_TIMEOUT_MS) {
         printf("mp: %s timed out\n", players[i].name);
+        voice_forget(i);
         players[i].used = 0;
         players[i].have_state = 0;
       }
@@ -2323,6 +2439,9 @@ void mp_frame(void) {
   } else {
     if (my_id >= 0 && now - host_last_ms > MP_TIMEOUT_MS) {
       printf("mp: lost the host\n");
+      for (int i = 0; i < MP_MAX_PLAYERS; i++) {
+        voice_forget(i);
+      }
       my_id = -1;
       memset(players, 0, sizeof(players));
       have_auth = 0; /* keep adopted: the progress stays, re-sent on return */
@@ -2379,6 +2498,38 @@ void mp_frame(void) {
       }
     }
 
+    {
+      /* SPYROMP_TEST_POS=frame:dx:dy,...: from each VSync on, the dragon is
+         held that far from where it stood at the first. */
+      static int pos_init, pos_n, pos_at[8], pos_d[8][2], pos_from[3];
+
+      if (!pos_init) {
+        const char *v = getenv("SPYROMP_TEST_POS");
+
+        pos_init = 1;
+        while (v != NULL && pos_n < 8 &&
+               sscanf(v, "%d:%d:%d", &pos_at[pos_n], &pos_d[pos_n][0],
+                      &pos_d[pos_n][1]) == 3) {
+          pos_n++;
+          v = strchr(v, ',');
+          v = v != NULL ? v + 1 : NULL;
+        }
+      }
+      for (int k = pos_n - 1; k >= 0 && gs == GS_GAMEPLAY; k--) {
+        if (native_frames_run() >= pos_at[k]) {
+          int to[3];
+
+          if (pos_from[0] == 0) {
+            memcpy(pos_from, psx(ADDR_SPYRO_BLOCK), 12);
+          }
+          to[0] = pos_from[0] + pos_d[k][0];
+          to[1] = pos_from[1] + pos_d[k][1];
+          to[2] = pos_from[2];
+          memcpy(psx(ADDR_SPYRO_BLOCK), to, 12);
+          break;
+        }
+      }
+    }
     {
       static int test_scene = -1, scene_kind, scene_arg; /* SPYROMP_TEST_SCENE */
 
@@ -2596,6 +2747,7 @@ void mp_frame(void) {
       }
     }
   }
+  voice_frame(); /* after the state: the dragons are where they are now */
 }
 
 void mp_shutdown(void) {
@@ -2706,6 +2858,7 @@ int mp_tags(MpTag *out, int max) {
         now - tags[i].frame > 4) {
       continue;
     }
+    out[k].slot = i;
     memcpy(out[k].name, players[i].name, MP_NAME_LEN);
     out[k].x = tags[i].x;
     out[k].y = tags[i].y;
@@ -2799,6 +2952,7 @@ int mp_players(MpPlayerInfo *out, int max) {
     if (!p->used || !p->have_state) {
       continue;
     }
+    out[k].slot = i;
     memcpy(out[k].name, p->name, MP_NAME_LEN);
     out[k].local = i == my_id;
     out[k].host = i == 0;

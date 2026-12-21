@@ -265,6 +265,10 @@ static const struct setting {
     SETTING("multiplayer.address", SET_STRING, mp_address),
     INTEGER("multiplayer.port", mp_port, 1, 65535),
     SETTING("multiplayer.name", SET_STRING, mp_name),
+    SETTING("multiplayer.voice", SET_BOOL, voice),
+    NUMBER("multiplayer.voice_volume", voice_volume, 0, 4),
+    SETTING("multiplayer.voice_mic", SET_STRING, voice_mic),
+    SETTING("multiplayer.voice_key", SET_KEYS, voice_key),
 #undef KEYS
 #undef STICK
 #undef CHOICE

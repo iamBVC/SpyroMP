@@ -25,6 +25,7 @@ enum {
 };
 
 typedef struct MpPlayerInfo {
+  int slot;      /* its player id */
   char name[MP_NAME_LEN];
   int local;     /* this computer's player */
   int host;      /* the player hosting the game */
@@ -101,6 +102,7 @@ int mp_sound_in(int slot, uint32_t *out, int max);
 void mp_set_tag(int slot, int x, int y, int depth);
 
 typedef struct MpTag {
+  int slot; /* the player's id */
   char name[MP_NAME_LEN];
   int x, y; /* framebuffer pixels */
 } MpTag;
@@ -132,6 +134,13 @@ int mp_owner(int idx);
 int mp_my_id(void);
 void mp_spawn_hit_out(int root, int seq, int bits);
 int mp_spawn_hits_in(int *dst, int max);
+
+/* Voice chat (voice.c): sends a packet of this player's voice to the players
+   near it. mp_voice_gains: how loud player SLOT is heard in each ear (0..1),
+   by how far its dragon is from this one and its bearing from the camera;
+   0 (and silence) when it is out of earshot. */
+void mp_voice_out(const void *data, int len);
+int mp_voice_gains(int slot, float *left, float *right);
 
 const char *mp_status(void);
 /* 1 when the status line is a problem: a different game version, a full

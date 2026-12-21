@@ -20,6 +20,7 @@ extern "C" {
 #include "diag_stats.h"
 #include "mp_net.h"
 #include "native_host.h"
+#include "voice.h"
 
 /* PsyZ's psyz/overlay*.h (its include/ shadows system headers, so it stays
    off this file's path). */
@@ -211,6 +212,8 @@ static void on_event(const SDL_Event *e) {
   } else if (e->type == SDL_EVENT_KEY_DOWN &&
              e->key.scancode == SDL_SCANCODE_EQUALS && !e->key.repeat) {
     native_cycle_resolution_scale();
+  } else if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) {
+    voice_key((int)e->key.scancode);
   } else if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
              stick_bit(e->gbutton.button) != 0) {
     if (e->gbutton.which != sticks_pad) {
@@ -393,6 +396,27 @@ static void game_rect(ImVec2 *pos, ImVec2 *size) {
   }
 }
 
+static const ImU32 VOICE_COLOR = IM_COL32(110, 225, 120, 255);
+
+/* Voice chat's icon, a loudspeaker with its waves, in a SIZE-high square at
+   (X, Y). */
+static void draw_voice_icon(ImDrawList *dl, float x, float y, float size,
+                            ImU32 color) {
+  float cy = y + size / 2, line = size * 0.09f;
+
+  dl->AddRectFilled(ImVec2(x + size * 0.08f, cy - size * 0.14f),
+                    ImVec2(x + size * 0.26f, cy + size * 0.14f), color);
+  dl->AddQuadFilled(ImVec2(x + size * 0.24f, cy - size * 0.14f),
+                    ImVec2(x + size * 0.50f, cy - size * 0.34f),
+                    ImVec2(x + size * 0.50f, cy + size * 0.34f),
+                    ImVec2(x + size * 0.24f, cy + size * 0.14f), color);
+  for (int i = 0; i < 2; i++) {
+    dl->PathArcTo(ImVec2(x + size * 0.48f, cy), size * (0.22f + 0.2f * (float)i),
+                  -0.8f, 0.8f);
+    dl->PathStroke(color, line < 1 ? 1 : line);
+  }
+}
+
 /* Online co-op: each remote dragon's name above its head. */
 static void draw_name_tags(void) {
   static MpTag list[MP_MAX_PLAYERS];
@@ -422,6 +446,9 @@ static void draw_name_tags(void) {
     dl->AddText(font, size, ImVec2(at.x + 1, at.y + 1), IM_COL32(0, 0, 0, 200),
                 list[i].name);
     dl->AddText(font, size, at, IM_COL32(255, 255, 255, 255), list[i].name);
+    if (voice_speaking(list[i].slot)) {
+      draw_voice_icon(dl, x - size / 2, at.y - size * 1.15f, size, VOICE_COLOR);
+    }
   }
 }
 
@@ -451,8 +478,24 @@ static void draw_players(void) {
   } else {
     ImGui::TextDisabled("%s", mp_status());
   }
+  if (voice_key_code() != 0) {
+    const char *key = SDL_GetScancodeName((SDL_Scancode)voice_key_code());
+
+    switch (voice_mic()) {
+    case VOICE_MIC_ON:
+      ImGui::TextColored(ImVec4(0.43f, 0.88f, 0.47f, 1), "Mic on (%s)", key);
+      break;
+    case VOICE_MIC_UNAVAILABLE:
+      ImGui::TextColored(ImVec4(0.96f, 0.38f, 0.36f, 1),
+                         "No microphone (%s to retry)", key);
+      break;
+    default:
+      ImGui::TextDisabled("Mic off (%s)", key);
+      break;
+    }
+  }
   ImGui::PopFont();
-  if (n > 0 && ImGui::BeginTable("##plist", 4,
+  if (n > 0 && ImGui::BeginTable("##plist", 5,
                                  ImGuiTableFlags_SizingFixedFit |
                                      ImGuiTableFlags_NoHostExtendX)) {
     for (int i = 0; i < n; i++) {
@@ -479,6 +522,17 @@ static void draw_players(void) {
                            : p->ping_ms > 120 ? ImVec4(0.95f, 0.80f, 0.35f, 1)
                                               : ImVec4(0.70f, 0.72f, 0.78f, 1),
                            "%d ms", p->ping_ms);
+      }
+      ImGui::TableNextColumn();
+      {
+        /* Its place is kept, so the panel does not move as people talk. */
+        ImVec2 at = ImGui::GetCursorScreenPos();
+
+        ImGui::Dummy(ImVec2(size, size));
+        if (voice_speaking(p->local ? -1 : p->slot)) {
+          draw_voice_icon(ImGui::GetWindowDrawList(), at.x, at.y, size,
+                          VOICE_COLOR);
+        }
       }
     }
     ImGui::EndTable();

@@ -73,6 +73,7 @@
 #include "diag.h"
 #include "firewall.h"
 #include "mp_net.h"
+#include "voice.h"
 #include "native_host.h"
 #include "script.h"
 #include "stick.h"
@@ -623,6 +624,7 @@ _Noreturn void native_quit(int code) {
   if (ram_dump_path != NULL) {
     write_ram_dump(ram_dump_path);
   }
+  voice_close();
   mp_shutdown();
   native_audio_close();
   printf("native: exit %d after %d frames\n", code, frames_run);
@@ -1105,6 +1107,7 @@ int main(int argc, char **argv) {
   }
   diag_init(cfg.overlay);
   mp_init(cfg.mp_mode, cfg.mp_address, cfg.mp_port, cfg.mp_name);
+  voice_init(cfg.voice, cfg.voice_volume, cfg.voice_mic, cfg.voice_key);
   if (cfg.mp_mode == 1 /* multiplayer.mode "host" */ && mp_active() &&
       !headless) {
     firewall_open_port(cfg.mp_port); /* players from outside can get in */

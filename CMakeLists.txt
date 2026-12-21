@@ -182,6 +182,7 @@ add_executable(spyro
     ${ROOT}/src/native/host/main.c
     ${ROOT}/src/native/host/mp_net.c
     ${ROOT}/src/native/host/firewall.c
+    ${ROOT}/src/native/host/voice.c
     ${ROOT}/src/native/host/config.c
     ${ROOT}/src/native/host/diag.cpp
     ${ROOT}/src/native/host/diag_stats.c

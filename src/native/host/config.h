@@ -62,6 +62,13 @@ typedef struct NativeSettings {
   const char *mp_address;
   int mp_port;
   const char *mp_name;
+  /* multiplayer.voice*: proximity voice chat (voice.c). voice_key: the keys
+     (as `keyboard`'s) that turn the microphone on and off; voice_mic: part of
+     its name, unset for the system's default. */
+  int voice;
+  double voice_volume;
+  const char *voice_mic;
+  unsigned char voice_key[KEYMAP_KEYS];
   /* The config file that set disc, if one did (for its error message). */
   const char *disc_file;
 } NativeSettings;
@@ -81,6 +88,9 @@ enum { CONFIG_MAX_FILES = 8 };
       .resolution_scale = 1,                                                   \
       .aspect = 4.0 / 3.0,                                                     \
       .mp_port = 47300,                                                        \
+      .voice = 1,                                                              \
+      .voice_volume = 1.0,                                                     \
+      .voice_key = {KEY_LETTER('v')},                                          \
   }
 
 /* Where parse problems and config warnings go; stderr unless changed. */

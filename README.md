@@ -68,6 +68,8 @@ of this repository.
     others follow with the same flight and treasure tally;
   - the other players' flame breath, Sparx and sounds (positioned in 3D and
     fading with distance);
+  - **proximity voice chat**: `V` turns your microphone on and off, and you
+    are heard from where your dragon is;
   - each player keeps their own lives and respawns at their own checkpoint.
 
 ## Requirements
@@ -156,6 +158,7 @@ Default keyboard controls (changeable in `spyro.toml`):
 | L2 / R2 (camera) | `U` / `O` |
 | Start | `Enter` |
 | Select | `Backspace` |
+| Microphone on/off (online) | `V` |
 
 A connected gamepad works without any setup. The backquote key `` ` `` (or
 L3+R3) toggles a diagnostics overlay.
@@ -230,6 +233,20 @@ Each run writes its full output to `logs\<script>_<date>_<time>.log`
 | flight levels: the clock, the targets and the results | |
 | bosses: their phase, health, moves and camera shots | |
 
+**Voice chat.** Press `V` to turn your microphone on, and again to turn it
+off. It is off when the game starts, and while it is off it is closed: nothing
+is recorded. While it is on it stays on, even with the game in the background,
+but only speech is sent, not the silence between sentences. The player list
+shows your microphone's state, and a green loudspeaker marks whoever is
+talking, in the list and above their dragon. A voice comes from the side its
+dragon is on, fades with distance and is gone at about the far end of a large
+area; players in another level are not heard. It keeps working in the pause
+menu and during dialogues. Use headphones: there is no echo cancellation, so
+a microphone near the loudspeakers sends the others' voices back to them.
+Voices travel through the host, unencrypted, on the same UDP port as the game,
+at about 80 kbit/s per speaker and listener. `voice`, `voice_key`,
+`voice_volume` and `voice_mic` in `[multiplayer]` change it or turn it off.
+
 **Flight levels.** The group flies together on the host's clock. A target
 one player takes (a ring, arch, boat, plane or chest) is taken for everyone.
 When the run ends for one player (time up, a crash, or the victory lap), it
@@ -301,7 +318,7 @@ key. The main sections:
 | `[input]`, `[input.analog.*]`, `[input.camera]` | pad type, stick response, right-stick camera |
 | `[input.keyboard]` | the keys for each pad button |
 | `[video]` | resolution scale, aspect ratio, HUD placement |
-| `[multiplayer]` | `mode` (`off`, `host`, `join`), `address`, `port`, `name` |
+| `[multiplayer]` | `mode` (`off`, `host`, `join`), `address`, `port`, `name`, and the voice chat (`voice`, `voice_key`, `voice_volume`, `voice_mic`) |
 | `[debug]`, `[debug.start]` | frame limiter, logging, overlay, booting straight into a level |
 
 Any key can also be set from the command line with
@@ -335,7 +352,7 @@ of `src/native/host/main.c`.
 | `src/main/`, `src/overlays/`, `include/` | the decompiled game code (C) and its headers |
 | `asm/` | the routines kept as assembly, and the game's data sections |
 | `src/native/game/` | native-only game code: multiplayer (`mp/`), debug helpers |
-| `src/native/host/` | the Windows host: entry point, config, input, overlay, networking (`mp_net.c`) |
+| `src/native/host/` | the Windows host: entry point, config, input, overlay, networking (`mp_net.c`), voice chat (`voice.c`) |
 | `src/native/handasm/` | the assembly routines translated to C |
 | `config/` | symbol addresses and the overlay and WAD layout |
 | `cmake/`, `CMakeLists.txt`, `build.ps1` | the build |
@@ -393,6 +410,8 @@ of `src/native/host/main.c`.
   `SPYROMP_NET_SIM=delay:jitter:loss` (for example `100:40:5`) before
   starting the game: every packet it sends then leaves DELAY ms late, give
   or take JITTER ms, and LOSS percent of them are dropped.
+- Voice chat between two real microphones: it was tested with a recorded voice
+  in place of the microphone, on one computer and over the simulated network.
 - The player running a boss dying during the fight, and Blowhard's phase
   after a respawn.
 

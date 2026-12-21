@@ -34,8 +34,18 @@ value typed, which is saved in `name.txt` and `host.txt`.
 | Camera (L2 / R2) | U / O |
 | Pause (Start) | Enter |
 | Inventory (Select) | Backspace |
+| Microphone on/off | V |
 
 A controller works too.
+
+## Voice chat
+
+Press V to talk, and V again to stop: the microphone is off until you turn it
+on. Only players near your dragon hear you, louder the closer they are. The
+player list shows whether your microphone is on, and who is talking. Use
+headphones, or the others will hear themselves back. If the wrong microphone
+is used, set `voice_mic` in `spyro.toml` (see below), or change the default
+one in Windows.
 
 ## Settings
 
