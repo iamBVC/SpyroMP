@@ -3,6 +3,8 @@
 void MpAfterActorsUpdate(void); /* src/native/game/mp/actors.c */
 void MpAfterSpyroTick(void);
 void MpTickRemoteSounds(void); /* src/native/game/mp/sound.c */
+void MpSyncScenes(void);        /* src/native/game/mp/scenes.c */
+int MpCloseWatchedTalk(void);
 #endif
 #include "actor_cutscene.h"
 #include "actor_states.h"
@@ -1905,6 +1907,11 @@ void ActorCutscene_Update(void) {
   int goal;
   int start;
 
+#ifdef __psyz
+  if (MpCloseWatchedTalk()) {
+    return;
+  }
+#endif
   g_anActorCutsceneTimerBlock[ACSW_TIMER] += g_nFrameStep;
   RotateLightVectorXZ(3);
 
@@ -2549,6 +2556,7 @@ void GamestateUpdate(void) {
     g_pfnLevelUpdateActors();
 #ifdef __psyz
     MpAfterActorsUpdate(); /* src/native/game/mp/actors.c */
+    MpSyncScenes();
 #endif
 
     if (g_nGamestate == GS_SAVE_MENU || g_nGamestate == GS_ACTOR_CUTSCENE ||

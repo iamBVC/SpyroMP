@@ -61,7 +61,7 @@ typedef int mp_socket;
 #include "mp_net.h"
 #include "native_host.h"
 
-#define MP_VERSION 3
+#define MP_VERSION 4
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -211,7 +211,17 @@ static int sent_frame[MP_MAX_ACTORS];
 static unsigned char remote[MP_MAX_ACTORS][MP_ACTOR_REC];
 static int remote_frame[MP_MAX_ACTORS];     /* frame_count when it came, 0 none */
 static int actor_cursor;                    /* mp_actor_in's position */
-enum { EV_HIT = 1, EV_PICKUP = 2 };
+enum { EV_HIT = 1, EV_PICKUP = 2, EV_SCENE = 3 };
+/* Scenes other players started (src/native/game/mp/scenes.c plays them when
+   this game is next in play); older than MP_SCENE_MAX_AGE_MS, dropped. */
+#define MP_SCENE_QUEUE 16
+#define MP_SCENE_MAX_AGE_MS 20000
+static struct {
+  int type;
+  uint32_t bits;
+  uint64_t ms;
+} scenes_in[MP_SCENE_QUEUE];
+static int n_scenes_in;
 typedef struct MpEvent {
   uint16_t eid;
   unsigned char kind, idx;
@@ -559,7 +569,8 @@ static void apply_flags(const unsigned char *f, int exact) {
       for (int b = 0; b < 32; b++) {
         if ((next & ~cur) >> b & 1 &&
             w2c_spyro_native_mp_despawn(native_instance(),
-                                        (u32)((w % 8) * 32 + b)) != 0) {
+                                        (u32)((w % 8) * 32 + b),
+                                        (u32)!exact) != 0) {
           printf("mp: actor %d taken by another player\n", (w % 8) * 32 + b);
         }
       }
@@ -856,6 +867,7 @@ static void actor_reset(int level) {
   memset(sent_frame, 0, sizeof(sent_frame));
   memset(remote_frame, 0, sizeof(remote_frame));
   n_hits_in = n_pickups_in = 0;
+  n_scenes_in = 0; /* a scene is for the level it was started in */
 }
 
 /* Who runs each actor: the player in this level nearest to it, kept while
@@ -1003,6 +1015,13 @@ static void take_events(const unsigned char *buf, int len) {
       printf("mp: %s picked up a gem dropped by actor %d\n",
              players[sender].name, e[3]);
       pickups_in[n_pickups_in++] = e[3];
+    } else if (e[2] == EV_SCENE && n_scenes_in < MP_SCENE_QUEUE) {
+      printf("mp: %s started scene %d (0x%x)\n", players[sender].name, e[3],
+             (unsigned)bits);
+      scenes_in[n_scenes_in].type = e[3];
+      scenes_in[n_scenes_in].bits = bits;
+      scenes_in[n_scenes_in].ms = now_ms();
+      n_scenes_in++;
     }
   }
 }
@@ -1032,13 +1051,12 @@ static void actors_frame(int gs) {
   if (level != actor_level) {
     actor_reset(level);
   }
-  if (gs != GS_GAMEPLAY || !valid_level(level)) {
+  if (!valid_level(level)) {
     return;
   }
-  n = actor_count();
-  update_owners(n);
 
-  /* This game's events, each resent for a while. */
+  /* This game's events, each resent for a while: in any gamestate, as one
+     that starts a scene leaves gameplay the same frame. */
   while (n_out_events > 0 && now - out_events[0].ms > MP_EVENT_RESEND_MS) {
     memmove(out_events, out_events + 1, sizeof(out_events[0]) * 31);
     n_out_events--;
@@ -1058,6 +1076,11 @@ static void actors_frame(int gs) {
     }
     send_all(buf, o);
   }
+  if (gs != GS_GAMEPLAY) {
+    return;
+  }
+  n = actor_count();
+  update_owners(n);
 
   /* The actors this game runs that changed (or not resent for a while). */
   if (frame_count % MP_SEND_EVERY != 0) {
@@ -1140,6 +1163,31 @@ int mp_hits_in(int *dst, int max) {
   memmove(hits_in, hits_in + n, sizeof(hits_in[0]) * (size_t)(n_hits_in - n));
   n_hits_in -= n;
   return n;
+}
+
+void mp_scene_out(int type, uint32_t bits) {
+  if (mode != MODE_OFF && my_id >= 0) {
+    printf("mp: started scene %d (0x%x)\n", type, (unsigned)bits);
+    add_event(EV_SCENE, type, bits);
+  }
+}
+
+int mp_scene_next(int *type, uint32_t *bits) {
+  uint64_t now = now_ms();
+
+  while (n_scenes_in > 0) {
+    int fresh = now - scenes_in[0].ms <= MP_SCENE_MAX_AGE_MS;
+
+    *type = scenes_in[0].type;
+    *bits = scenes_in[0].bits;
+    memmove(scenes_in, scenes_in + 1,
+            sizeof(scenes_in[0]) * (size_t)(n_scenes_in - 1));
+    n_scenes_in--;
+    if (fresh) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 void mp_pickup_out(int pool_index) {

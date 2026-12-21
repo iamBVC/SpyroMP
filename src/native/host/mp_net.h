@@ -52,6 +52,13 @@ int mp_remote_block(int slot, void *dst);
    group's level, which a client waiting at boot starts in; else 0. */
 int mp_join_level(void);
 
+/* Scenes (dialogues, a freed dragon, the endings; src/native/game/mp/scenes.c):
+   mp_scene_out tells the others this game started one; mp_scene_next hands
+   over, oldest first, one another player started in this level (1), or 0.
+   TYPE and BITS are scenes.c's. */
+void mp_scene_out(int type, uint32_t bits);
+int mp_scene_next(int *type, uint32_t *bits);
+
 /* Sound events (src/native/game/mp/sound.c packs them: kind << 16 | sample).
    mp_sound_out queues one the local dragon made for the next STATEs;
    mp_sound_in hands over (up to MAX) the ones remote slot SLOT made since the

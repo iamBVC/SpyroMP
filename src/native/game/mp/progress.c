@@ -16,10 +16,14 @@
 #include "globals.h"
 #include "level_id.h"
 
+void MpRemoteRescue(int idx); /* scenes.c */
+
 /* Called by the host for each kill-bitmap bit of the current level that
    another player set. Despawns loaded actor IDX when it is a gem still in
-   the level (enemies wait for the enemy sync); 1 if it did. */
-__attribute__((export_name("native_mp_despawn"))) int native_mp_despawn(int idx) {
+   the level (enemies wait for the enemy sync), or has a freed dragon's
+   statue go or play its rescue (MAY_PLAY); 1 if it did. */
+__attribute__((export_name("native_mp_despawn"))) int
+native_mp_despawn(int idx, int may_play) {
   Actor *a;
 
   if (g_nGamestate != GS_GAMEPLAY || idx < 0 || idx >= 256) {
@@ -30,9 +34,16 @@ __attribute__((export_name("native_mp_despawn"))) int native_mp_despawn(int idx)
     return 0;
   }
   if (a->type == ACTOR_TYPE_DRAGON_STATUE && a->mode != STATUE_RESCUING) {
-    /* Another player freed this dragon: as when the statue holds a dragon
-       already freed, its checkpoint arms and the statue goes. */
+    /* Another player freed this dragon: its rescue plays here too (scenes.c,
+       at the point of the frame the game starts one). Taking the group's
+       progress on joining, it just goes, as when the statue holds a dragon
+       already freed: its checkpoint arms and the statue goes. */
     DragonStatueState *st = a->state;
+
+    if (may_play) {
+      MpRemoteRescue(idx);
+      return 1;
+    }
 
     if (st->partner != -1) {
       g_pActorListBase[st->partner].mode = CHECKPT_ARMED;

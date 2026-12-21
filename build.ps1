@@ -44,16 +44,24 @@ function Stop-Build([string]$Problem, [string[]]$Fix) {
 
 function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
-# Git Bash: on PATH, else next to git.exe, else the default install folder.
+# Git Bash (Git for Windows' bin/bash.exe). git.exe can be found in cmd/,
+# bin/ or mingw64/bin/ depending on how PATH was set up, so each one found is
+# walked up; then Git for Windows' registered install folder, then the default.
 function Find-GitBash {
-  $git = Get-Command git.exe -ErrorAction SilentlyContinue
   $candidates = @()
-  if ($git) {
-    $gitRoot = Split-Path (Split-Path $git.Source -Parent) -Parent
-    $candidates += Join-Path $gitRoot 'bin/bash.exe'
+  foreach ($git in @(Get-Command git.exe -All -ErrorAction SilentlyContinue)) {
+    $dir = Split-Path $git.Source -Parent
+    for ($up = 0; $up -lt 3 -and $dir; $up++) {
+      $candidates += Join-Path $dir 'bin/bash.exe'
+      $dir = Split-Path $dir -Parent
+    }
+  }
+  foreach ($key in 'HKLM:\SOFTWARE\GitForWindows', 'HKCU:\SOFTWARE\GitForWindows') {
+    $installPath = (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallPath
+    if ($installPath) { $candidates += Join-Path $installPath 'bin/bash.exe' }
   }
   $candidates += Join-Path $env:ProgramFiles 'Git/bin/bash.exe'
-  foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
+  foreach ($c in $candidates) { if (Test-Path $c) { return (Resolve-Path $c).Path } }
   return $null
 }
 

@@ -329,6 +329,24 @@ u32 w2c_host_mp_sound_in(struct w2c_host *h, u32 slot, u32 buf, u32 max) {
   return (u32)mp_sound_in((int)slot, (uint32_t *)PTR(buf), (int)max);
 }
 
+void w2c_host_mp_scene_out(struct w2c_host *h, u32 type, u32 bits) {
+  (void)h;
+  mp_scene_out((int)type, bits);
+}
+
+u32 w2c_host_mp_scene_next(struct w2c_host *h, u32 out) {
+  int type;
+  uint32_t bits;
+
+  (void)h;
+  if (!mp_scene_next(&type, &bits)) {
+    return 0;
+  }
+  ((u32 *)PTR(out))[0] = (u32)type;
+  ((u32 *)PTR(out))[1] = bits;
+  return 1;
+}
+
 u32 w2c_host_mp_max_players(struct w2c_host *h) {
   (void)h;
   return MP_MAX_PLAYERS;
