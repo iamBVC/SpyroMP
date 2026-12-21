@@ -75,6 +75,9 @@ int mp_menu_next(void);
    state when this game runs it; mp_boss_in hands over, once each, the latest
    one another player sent (its length, 0 for none). */
 void mp_claim(int idx);
+/* The union of the live kill bitmaps (8 words) of the other players in this
+   level and in play; how many there are. */
+int mp_kills_union(uint32_t *out);
 void mp_boss_out(int idx, const void *data, int len);
 int mp_boss_in(int *idx, void *dst, int max);
 /* The dragon the boss in actor IDX goes after when another game runs it:

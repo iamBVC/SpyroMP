@@ -51,6 +51,7 @@ int MpIsBoss(const Actor *a);   /* boss.c */
 void MpClaimBoss(int idx);      /* boss.c */
 void MpBossFrame(void);         /* boss.c */
 void MpBossEnd(void);           /* boss.c */
+void MpSyncKills(void);         /* kills.c */
 
 /* The hit bits a game shares for an actor: its dragon's, and for
    Metalhead's pods the blasts too (his own shots break them). */
@@ -131,6 +132,7 @@ void MpAfterActorsUpdate(void) {
     }
   } while (n == MP_BATCH);
   MpBossFrame();
+  MpSyncKills();
 }
 
 /* Egg thieves this player's dragon hit, by actor index: the frame (of

@@ -239,6 +239,11 @@ so the hit is judged from where they stand (behind Doctor Shemp, in
 Blowhard's sight). The boss's shots and rocks fly in every game, and they hurt
 any player they reach.
 
+**Joining late.** A player who joins, arrives in a level later than the
+others, or respawns, finds the actors the group defeated in this visit of
+the level gone (after a few seconds), and a boss at the point the group
+reached.
+
 **Eggs.** An egg thief caught by one player is caught for everyone, and the
 egg counts once, for the group.
 
@@ -332,8 +337,10 @@ of `src/native/host/main.c`.
 - World animations (doors, platforms, moving scenery) are only shared when
   an event that is shared starts them (a defeated enemy, a scene). One that
   starts in another way may be open for one player and closed for another.
-- A player who joins during a level gets the group's progress, but not the
-  state of that level (enemies already defeated, a boss halfway through).
+- A player who joins or arrives during a level finds the enemies the group
+  defeated already gone and a boss at the point the group reached, but not
+  other changes to the level: switches, and doors or platforms that the
+  game moves in other ways than a defeat.
 - If a player disconnects during a boss fight, another takes the boss over
   only after about a second.
 - If the host quits, the game ends for everyone; there is no host migration.

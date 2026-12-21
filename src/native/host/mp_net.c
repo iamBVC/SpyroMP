@@ -61,7 +61,7 @@ typedef int mp_socket;
 #include "mp_net.h"
 #include "native_host.h"
 
-#define MP_VERSION 6
+#define MP_VERSION 7
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -146,7 +146,8 @@ enum {
   PK_ACTORS,
   PK_EVENTS,
   PK_FLIGHT,
-  PK_BOSS
+  PK_BOSS,
+  PK_KILLS
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -231,6 +232,18 @@ static struct {
 } boss_in[MP_BOSS_SLOTS];
 static uint64_t claim_until[256];
 static unsigned char is_boss[256]; /* boss.c sends its state each frame */
+
+/* The level's live kill bitmap (g_anLiveKillBitmap: the loaded actors
+   defeated in this visit) of each player, sent every MP_KILLS_EVERY VSyncs
+   while in play; src/native/game/mp/kills.c takes the union of the others'. */
+#define ADDR_LIVE_KILLS 0x800778b8u
+#define MP_KILLS_EVERY 30
+#define MP_KILLS_FRESH_MS 2000
+static struct {
+  int level;
+  uint64_t ms;
+  uint32_t bits[8];
+} kills_in[MP_MAX_PLAYERS];
 /* The pause menu another player last opened (1) or closed (0), -1 when
    none came; older than MP_MENU_MAX_AGE_MS, dropped. */
 #define MP_MENU_MAX_AGE_MS 3000
@@ -1380,6 +1393,59 @@ int mp_boss_target(int idx, int *out) {
   return 1;
 }
 
+static void kills_frame(int gs) {
+  unsigned char buf[16 + 32];
+  int level = read_int(ADDR_LEVEL), o;
+  int16_t lv = (int16_t)level;
+
+  if (gs != GS_GAMEPLAY || !valid_level(level) || my_id < 0 ||
+      frame_count % MP_KILLS_EVERY != 0) {
+    return;
+  }
+  o = put_header(buf, PK_KILLS);
+  buf[o++] = (unsigned char)my_id;
+  memcpy(buf + o, &lv, 2);
+  o += 2;
+  memcpy(buf + o, psx(ADDR_LIVE_KILLS), 32);
+  send_all(buf, o + 32);
+}
+
+static void take_kills(const unsigned char *buf, int len) {
+  int sender = buf[6];
+  int16_t lv;
+
+  if (len != 9 + 32 || sender == my_id || sender >= MP_MAX_PLAYERS) {
+    return;
+  }
+  memcpy(&lv, buf + 7, 2);
+  kills_in[sender].level = lv;
+  kills_in[sender].ms = now_ms();
+  memcpy(kills_in[sender].bits, buf + 9, 32);
+}
+
+int mp_kills_union(uint32_t *out) {
+  int level = read_int(ADDR_LEVEL), n = 0;
+
+  memset(out, 0, 32);
+  if (mode == MODE_OFF || my_id < 0) {
+    return 0;
+  }
+  for (int p = 0; p < MP_MAX_PLAYERS; p++) {
+    const Player *pl = &players[p];
+
+    if (p == my_id || !pl->used || kills_in[p].level != level ||
+        now_ms() - kills_in[p].ms > MP_KILLS_FRESH_MS || pl->level != level ||
+        pl->gamestate != GS_GAMEPLAY) {
+      continue;
+    }
+    for (int w = 0; w < 8; w++) {
+      out[w] |= kills_in[p].bits[w];
+    }
+    n++;
+  }
+  return n;
+}
+
 static void take_boss(const unsigned char *buf, int len) {
   int idx, n, slot = -1, sender = buf[6];
   uint16_t l16;
@@ -1552,11 +1618,14 @@ static void host_packet(const unsigned char *buf, int len,
   case PK_ACTORS:
   case PK_EVENTS:
   case PK_BOSS:
+  case PK_KILLS:
     if (id < 0 || len < 10 || buf[6] != id) {
       return;
     }
     relay(id, buf, len);
-    if (buf[5] == PK_ACTORS) {
+    if (buf[5] == PK_KILLS) {
+      take_kills(buf, len);
+    } else if (buf[5] == PK_ACTORS) {
       take_actors(buf, len);
     } else if (buf[5] == PK_BOSS) {
       take_boss(buf, len);
@@ -1664,6 +1733,11 @@ static void client_packet(const unsigned char *buf, int len,
   case PK_BOSS:
     if (len >= 10) {
       take_boss(buf, len);
+    }
+    break;
+  case PK_KILLS:
+    if (len >= 10) {
+      take_kills(buf, len);
     }
     break;
   case PK_AUTH: {
@@ -1931,6 +2005,12 @@ void mp_frame(void) {
           last_boss = b;
         }
       }
+      if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 16) {
+        printf("mp: test: flamed %d actors\n",
+               (int)w2c_spyro_native_mp_test_kills(native_instance()));
+        test_scene = 0;
+      }
       if (scene_kind == 15) {
         w2c_spyro_native_mp_test_boss(native_instance(), 18);
       }
@@ -2001,6 +2081,7 @@ void mp_frame(void) {
     travel(gs);
     actors_frame(gs);
     flight_frame(gs);
+    kills_frame(gs);
     {
       static int eggs = -1;
       int now_eggs = read_int(ADDR_TOTAL_EGGS);

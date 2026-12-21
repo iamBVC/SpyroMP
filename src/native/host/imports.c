@@ -362,6 +362,11 @@ u32 w2c_host_mp_scene_next(struct w2c_host *h, u32 out) {
   return 1;
 }
 
+u32 w2c_host_mp_kills_union(struct w2c_host *h, u32 out) {
+  (void)h;
+  return (u32)mp_kills_union((uint32_t *)PTR(out));
+}
+
 void w2c_host_mp_claim(struct w2c_host *h, u32 idx) {
   (void)h;
   mp_claim((int)idx);
