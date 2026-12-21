@@ -52,6 +52,12 @@ int mp_remote_block(int slot, void *dst);
    group's level, which a client waiting at boot starts in; else 0. */
 int mp_join_level(void);
 
+/* The pause menu, opened and closed for everyone (scenes.c): mp_menu_out
+   tells the others this game opened (1) or closed (0) it; mp_menu_next gives
+   what another player last did (1/0), or -1. */
+void mp_menu_out(int open);
+int mp_menu_next(void);
+
 /* Scenes (dialogues, a freed dragon, the endings; src/native/game/mp/scenes.c):
    mp_scene_out tells the others this game started one; mp_scene_next hands
    over, oldest first, one another player started in this level (1), or 0.

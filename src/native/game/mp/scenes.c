@@ -37,6 +37,10 @@ __attribute__((import_module("host"), import_name("mp_scene_out")))
 void host_mp_scene_out(int type, unsigned int bits);
 __attribute__((import_module("host"), import_name("mp_scene_next")))
 int host_mp_scene_next(unsigned int *out);
+__attribute__((import_module("host"), import_name("mp_menu_out")))
+void host_mp_menu_out(int open);
+__attribute__((import_module("host"), import_name("mp_menu_next")))
+int host_mp_menu_next(void);
 
 extern int g_nActorCutsceneDialogPage;
 extern int g_nActorCutsceneDialogVariant;
@@ -290,4 +294,74 @@ native_mp_test_scene(int kind, int arg) {
     ReportLocalScene();
   }
   return started;
+}
+
+/* --- the pause menu, for everyone --------------------------------------------- */
+
+static int s_prev_gs = -1; /* the gamestate MpSyncPause last left */
+static int s_shared_pause; /* the menu open came from pausing (here or not) */
+static int s_close_wanted; /* another player closed it; done once it is drawn */
+
+static int InPauseMenus(int gs) {
+  return gs == GS_PAUSE_MENU || gs == GS_INVENTORY; /* inventory: from pause */
+}
+
+static void ClosePauseMenus(void) {
+  if (g_nGamestate == GS_PAUSE_MENU) {
+    ExitPauseMenuToGame(1);
+  } else {
+    ExitSubMenuToTitle(); /* the inventory's own way back to the game */
+  }
+}
+
+/* Called at the top of GamestateUpdate. Pausing from play opens the pause
+   menu for everyone in play; leaving it and its inventory page (back to the
+   game, or out of the level) closes it for everyone. */
+void MpSyncPause(void) {
+  int gs = g_nGamestate, v;
+
+  if (s_prev_gs == GS_GAMEPLAY && gs == GS_PAUSE_MENU) {
+    host_mp_menu_out(1);
+    s_shared_pause = 1;
+    s_close_wanted = 0;
+  } else if (s_shared_pause && InPauseMenus(s_prev_gs) && !InPauseMenus(gs)) {
+    if (!s_close_wanted) {
+      host_mp_menu_out(0); /* closed here, not for another player */
+    }
+    s_shared_pause = 0;
+    s_close_wanted = 0;
+  } else if (!InPauseMenus(gs)) {
+    s_shared_pause = 0;
+    s_close_wanted = 0;
+  }
+
+  v = host_mp_menu_next();
+  if (v == 1 && gs == GS_GAMEPLAY && g_nCinematicActive == 0) {
+    EnterPauseMenu(1);
+    s_shared_pause = 1;
+    s_close_wanted = 0;
+  } else if (v == 0 && s_shared_pause && InPauseMenus(gs)) {
+    s_close_wanted = 1;
+  }
+  /* Closing waits until the menu has been drawn: the frozen game picture it
+     puts back is taken then. */
+  if (s_close_wanted && InPauseMenus(g_nGamestate) && g_nMenuDrawFrames >= 5) {
+    ClosePauseMenus();
+  }
+  s_prev_gs = g_nGamestate;
+}
+
+/* Test hook (SPYROMP_TEST_SCENE=frame:4:0 opens, frame:5:0 closes): as
+   pressing Start in play, or choosing Continue in the pause menu. */
+__attribute__((export_name("native_mp_test_pause"))) int
+native_mp_test_pause(int open) {
+  if (open && g_nGamestate == GS_GAMEPLAY) {
+    EnterPauseMenu(1);
+    return 1;
+  }
+  if (!open && InPauseMenus(g_nGamestate) && g_nMenuDrawFrames >= 5) {
+    ClosePauseMenus();
+    return 1;
+  }
+  return 0;
 }

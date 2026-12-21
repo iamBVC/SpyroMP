@@ -329,6 +329,16 @@ u32 w2c_host_mp_sound_in(struct w2c_host *h, u32 slot, u32 buf, u32 max) {
   return (u32)mp_sound_in((int)slot, (uint32_t *)PTR(buf), (int)max);
 }
 
+void w2c_host_mp_menu_out(struct w2c_host *h, u32 open) {
+  (void)h;
+  mp_menu_out((int)open);
+}
+
+u32 w2c_host_mp_menu_next(struct w2c_host *h) {
+  (void)h;
+  return (u32)mp_menu_next();
+}
+
 void w2c_host_mp_scene_out(struct w2c_host *h, u32 type, u32 bits) {
   (void)h;
   mp_scene_out((int)type, bits);

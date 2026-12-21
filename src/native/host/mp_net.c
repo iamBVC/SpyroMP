@@ -211,7 +211,12 @@ static int sent_frame[MP_MAX_ACTORS];
 static unsigned char remote[MP_MAX_ACTORS][MP_ACTOR_REC];
 static int remote_frame[MP_MAX_ACTORS];     /* frame_count when it came, 0 none */
 static int actor_cursor;                    /* mp_actor_in's position */
-enum { EV_HIT = 1, EV_PICKUP = 2, EV_SCENE = 3 };
+enum { EV_HIT = 1, EV_PICKUP = 2, EV_SCENE = 3, EV_MENU = 4 };
+/* The pause menu another player last opened (1) or closed (0), -1 when
+   none came; older than MP_MENU_MAX_AGE_MS, dropped. */
+#define MP_MENU_MAX_AGE_MS 3000
+static int menu_in = -1;
+static uint64_t menu_in_ms;
 /* Scenes other players started (src/native/game/mp/scenes.c plays them when
    this game is next in play); older than MP_SCENE_MAX_AGE_MS, dropped. */
 #define MP_SCENE_QUEUE 16
@@ -985,12 +990,19 @@ static void take_actors(const unsigned char *buf, int len) {
 }
 
 static void take_events(const unsigned char *buf, int len) {
-  int n, sender = buf[6];
+  int n, sender = buf[6], in_play;
+  int16_t lv;
 
-  if (!packet_level_ok(buf, len) || sender == my_id ||
-      sender >= MP_MAX_PLAYERS) {
+  /* Events come in any gamestate (the pause menu closes, a scene waits for
+     the end of this game's own one), as long as the level is this one. */
+  if (len < 10 || sender == my_id || sender >= MP_MAX_PLAYERS) {
     return;
   }
+  memcpy(&lv, buf + 7, 2);
+  if (lv != read_int(ADDR_LEVEL) || lv != actor_level) {
+    return;
+  }
+  in_play = read_int(ADDR_GAMESTATE) == GS_GAMEPLAY;
   n = buf[9];
   if (len != 10 + n * 8) {
     return;
@@ -1005,6 +1017,9 @@ static void take_events(const unsigned char *buf, int len) {
     if ((int16_t)(eid - last_eid[sender]) <= 0) {
       continue; /* applied already */
     }
+    if (!in_play && (e[2] == EV_HIT || e[2] == EV_PICKUP)) {
+      break; /* for the actors: taken from a copy resent once back in play */
+    }
     last_eid[sender] = eid;
     if (e[2] == EV_HIT && n_hits_in < 64) {
       printf("mp: %s hit actor %d\n", players[sender].name, e[3]);
@@ -1015,6 +1030,11 @@ static void take_events(const unsigned char *buf, int len) {
       printf("mp: %s picked up a gem dropped by actor %d\n",
              players[sender].name, e[3]);
       pickups_in[n_pickups_in++] = e[3];
+    } else if (e[2] == EV_MENU) {
+      printf("mp: %s %s the pause menu\n", players[sender].name,
+             e[3] ? "opened" : "closed");
+      menu_in = e[3] != 0;
+      menu_in_ms = now_ms();
     } else if (e[2] == EV_SCENE && n_scenes_in < MP_SCENE_QUEUE) {
       printf("mp: %s started scene %d (0x%x)\n", players[sender].name, e[3],
              (unsigned)bits);
@@ -1170,6 +1190,23 @@ void mp_scene_out(int type, uint32_t bits) {
     printf("mp: started scene %d (0x%x)\n", type, (unsigned)bits);
     add_event(EV_SCENE, type, bits);
   }
+}
+
+void mp_menu_out(int open) {
+  if (mode != MODE_OFF && my_id >= 0) {
+    printf("mp: %s the pause menu for everyone\n", open ? "opened" : "closed");
+    add_event(EV_MENU, open != 0, 0);
+  }
+}
+
+int mp_menu_next(void) {
+  int v = menu_in;
+
+  menu_in = -1;
+  if (v >= 0 && now_ms() - menu_in_ms > MP_MENU_MAX_AGE_MS) {
+    return -1;
+  }
+  return v;
 }
 
 int mp_scene_next(int *type, uint32_t *bits) {
@@ -1597,7 +1634,17 @@ void mp_frame(void) {
           test_scene = 0;
         }
       }
-      if (test_scene > 0 && native_frames_run() >= test_scene && gs == GS_GAMEPLAY) {
+      if (test_scene > 0 && native_frames_run() >= test_scene &&
+          (scene_kind == 4 || scene_kind == 5)) {
+        int done = (int)w2c_spyro_native_mp_test_pause(native_instance(),
+                                                       (u32)(scene_kind == 4));
+
+        if (done) {
+          printf("mp: test pause %s\n", scene_kind == 4 ? "open" : "close");
+          test_scene = 0;
+        }
+      } else if (test_scene > 0 && native_frames_run() >= test_scene &&
+                 gs == GS_GAMEPLAY) {
         printf("mp: test scene %d (%d): %d\n", scene_kind, scene_arg,
                (int)w2c_spyro_native_mp_test_scene(native_instance(),
                                                    (u32)scene_kind,
