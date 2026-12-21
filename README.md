@@ -68,14 +68,25 @@ of this repository.
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
-- **Visual Studio 2022** with the *Desktop development with C++* workload
-  (MSVC x64 and the Windows SDK).
-- **CMake** 3.21 or newer and **Ninja**, on `PATH`.
-- **Python** 3.10 or newer, on `PATH`.
-- **Git for Windows** (for Git Bash, which runs the toolchain setup script).
+- Windows 10 or 11, 64-bit, with an internet connection for the first build.
 - Your own disc image of *Spyro the Dragon* (USA), as a `.cue` file with its
   `.bin`.
+
+Everything else is installed by `build.ps1` when it is missing:
+
+| Program | Installed with |
+| --- | --- |
+| Visual Studio 2022 Build Tools, C++ compiler (or any Visual Studio 2022 with *Desktop development with C++*) | winget |
+| CMake 3.21 or newer | winget |
+| Ninja | winget |
+| Python 3.10 or newer | winget |
+| Git for Windows (for Git Bash) | winget |
+| The toolchain: wasi-sdk 34, wabt 1.0.42 (`wasm2c`), SDL3 3.4.16 | `tools/setup_toolchain.sh`, into `build/toolchain/` |
+
+Programs are installed only after you confirm (or straight away with
+`-Yes`); Windows may ask for permission. winget comes with Windows 10/11 as
+*App Installer*. If you prefer, install the programs by hand: the script tells
+you exactly what is missing.
 
 ## Setup
 
@@ -86,24 +97,17 @@ of this repository.
    cd SpyroMP
    ```
 
-2. **Install the toolchain** (once). From **Git Bash** in the repository
-   folder:
-
-   ```bash
-   bash tools/setup_toolchain.sh
-   ```
-
-   It downloads and builds, into `build/toolchain/` (git-ignored):
-   - wasi-sdk 34 (clang for WebAssembly, with its sysroot),
-   - wabt 1.0.42 (for `wasm2c` and its runtime),
-   - SDL3 3.4.16 (static).
-
-3. **Add your disc.** Copy your `.cue` and `.bin` files into the `disc/`
+2. **Add your disc.** Copy your `.cue` and `.bin` files into the `disc/`
    folder. The first `.cue` found there is used, so no configuration is needed.
    The folder is git-ignored apart from its `.gitkeep`.
 
-4. **Optional: create your settings.** Copy `spyro.example.toml` to
+3. **Optional: create your settings.** Copy `spyro.example.toml` to
    `spyro.toml` (git-ignored) and edit it. Every key is optional.
+
+4. **Build** (next section). The first build installs whatever is missing,
+   including the toolchain (about 600 MB of downloads, a few minutes). Deleting
+   the `build` folder deletes the toolchain too; the next build installs it
+   again.
 
 ## Building
 
@@ -114,12 +118,16 @@ From PowerShell in the repository folder:
 ```
 
 This loads the MSVC environment by itself, configures CMake with Ninja and
-builds a Release executable at `build\win64\spyro.exe`.
+builds a Release executable at `build\win64\spyro.exe`. Missing programs
+and the toolchain are installed first (see [Requirements](#requirements));
+anything it cannot fix by itself, it explains. The full output of the last build is in `build\build.log`.
 
 | Option | Effect |
 | --- | --- |
 | `-Config RelWithDebInfo` / `-Config Debug` | another build type |
-| `-Clean` | delete `build\win64` first |
+| `-Yes` | install missing programs without asking |
+| `-Setup` | run the toolchain setup again, with its checks |
+| `-Clean` | delete `build\win64` first (the toolchain is kept) |
 | `-Run` | start the game after building |
 
 ## Running the game

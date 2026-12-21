@@ -76,6 +76,21 @@ HOST_CC="${HOST_CC:-cc}"
 
 log() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# One setup at a time: two at once would delete each other's files. The lock
+# holds the running setup's PID, so a stale one (a killed run) is ignored.
+lock_setup() {
+  local lock="$TOOLS_DIR/.setup.lock" pid
+  mkdir -p "$TOOLS_DIR"
+  if [ -f "$lock" ] && pid="$(cat "$lock" 2>/dev/null)" && [ -n "$pid" ] &&
+    kill -0 "$pid" 2>/dev/null; then
+    die "another toolchain setup is already running (PID $pid): wait for it to finish"
+  fi
+  echo $$ > "$lock"
+  trap 'rm -f "$TOOLS_DIR/.setup.lock"' EXIT
+}
+# MSBuild (CMake's VS generator, for wabt and SDL3) otherwise leaves worker
+# processes running that can keep build files locked.
+export MSBUILDDISABLENODEREUSE=1
 
 sha256_check() { # <sha256> <file>
   if command -v sha256sum >/dev/null; then
@@ -205,11 +220,14 @@ install_wabt() {
   fi
   mkdir -p "$TOOLS_DIR"
   local tarball="$TOOLS_DIR/$WABT_SRC_ASSET"
-  local src="$TOOLS_DIR/wabt-src"
+  # A source folder of this run's own: a leftover one (another setup running
+  # at the same time, or files an antivirus still holds) is not in the way.
+  local src="$TOOLS_DIR/wabt-src-$$"
   log "downloading $WABT_SRC_ASSET"
   curl -fL --retry 3 -o "$tarball" "$WABT_SRC_URL"
   sha256_check "$WABT_SRC_SHA256" "$tarball" \
     || { rm -f "$tarball"; die "wabt source checksum mismatch (tarball removed; re-run)"; }
+  rm -rf "$TOOLS_DIR"/wabt-src* 2>/dev/null || true
   rm -rf "$src" "$WASM2C_RT_DIR"
   mkdir -p "$src" "$WASM2C_RT_DIR" "$WABT_DIR/bin"
   tar --force-local -xJf "$tarball" -C "$src" --strip-components=1
@@ -224,7 +242,10 @@ install_wabt() {
   cp "$wb" "$WASM2C"
   cp -R "$src/wasm2c/." "$WASM2C_RT_DIR/"
   echo "$WABT_VERSION" > "$WASM2C_RT_DIR/VERSION"
-  rm -rf "$src" "$tarball"
+  # Only scratch left: an antivirus still scanning the fresh files can keep
+  # one busy for a moment, which must not fail a finished install.
+  rm -rf "$src" "$tarball" 2>/dev/null ||
+    log "note: could not delete $src yet (a file is in use); it is safe to delete later"
 }
 
 check() {
@@ -289,6 +310,7 @@ EOF
 preflight
 case "${1:-all}" in
   all)
+    lock_setup
     [ "$OS" != Darwin ] || install_brew
     install_sdl3
     install_wasi_sdk; install_wabt; check ;;
