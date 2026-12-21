@@ -4,6 +4,8 @@ A native Windows x64 build of **Spyro the Dragon** (PlayStation, 1998), made
 from a community decompilation of the game, with an added **online co-op
 mode**: several players go through the story together, each on their own PC.
 
+![Two players in the Artisans home world, with the player list showing each one's health, lives and ping](media/preview.png)
+
 > **No game data is included.** You need your own copy of the original disc
 > (*Spyro the Dragon*, USA release) to run anything. See
 > [Legal notice](#legal-notice).
