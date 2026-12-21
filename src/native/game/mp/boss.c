@@ -229,6 +229,7 @@ static void Apply(const BossDesc *d, Actor *a, int idx,
 static int s_swapped;
 static int s_seen_pos[3];
 static unsigned char s_spy_saved[MP_SPY_BYTES];
+static int s_cinematic_saved; /* g_nCinematicActive before the boss ran */
 
 /* Hook: the boss levels' actor loops, before each actor and after the last
    (and actors.c before its own work). Puts the local dragon back. */
@@ -252,7 +253,10 @@ void MpBossEnd(void) {
     __builtin_memcpy(spy, s_spy_saved, 12);
     spy[MP_SPY_ROT] = s_spy_saved[MP_SPY_ROT];
   } else {
+    /* Far: none of it, camera shots and frozen controls included (the
+       requests live in the block, the shot's flag next to it). */
     __builtin_memcpy(spy, s_spy_saved, MP_SPY_BYTES);
+    g_nCinematicActive = s_cinematic_saved;
   }
 }
 
@@ -268,6 +272,7 @@ void MpBossBegin(Actor *a) {
     return;
   }
   __builtin_memcpy(s_spy_saved, spy, MP_SPY_BYTES);
+  s_cinematic_saved = g_nCinematicActive;
   __builtin_memcpy(s_seen_pos, seen, 12);
   __builtin_memcpy(spy, seen, 12);
   spy[MP_SPY_ROT] = ((const unsigned char *)seen)[MP_SPY_ROT];

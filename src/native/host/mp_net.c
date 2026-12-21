@@ -4,18 +4,29 @@
  * (little-endian):
  *
  *   header   "SPMP", version u8, type u8
- *   HELLO    c->h  name[24]                       until WELCOME arrives
+ *   HELLO    c->h  name[24], build[16]            until WELCOME arrives
  *   WELCOME  h->c  id u8                          answer to every HELLO
  *   FULL     h->c  -                              no free slot
+ *   REFUSED  h->c  build[16]                      a different version: the
+ *                  host's build id (type 0xFE, read whatever the version)
+ *   LEVEL    both  id u8, level i16, the level's changes since it loaded
+ *                  (src/native/game/mp/level_state.c builds and reads them)
+ *   SPAWNED  both  id u8, level i16, the loaded actors this player runs
+ *                  and the spawned actors it runs for them
+ *                  (src/native/game/mp/spawned.c), every game frame
+ *   PING     c->h  stamp u32                      every MP_PING_MS
+ *   PONG     h->c  stamp u32                      the PING's, at once
  *   STATE    both  id u8, seq u32, level i16, gamestate u8, health u8,
- *                  lives u8, name[24], len u16, block (zero-run coded)
+ *                  lives u8, ping u16, name[24], len u16, block (zero-run
+ *                  coded)
  *   BYE      both  id u8                          leaving
  *   PROGRESS c->h  key u32, own counters u16[90], len u16, flags (coded)
  *   AUTH     h->c  group level i16, counters u16[90], len u16, flags (coded)
  *   TRAVEL   c->h  level i16                      this player left for it
  *   ACTORS   both  id u8, level i16, n u8, n x 56-byte actor records
  *   EVENTS   both  id u8, level i16, n u8, n x (eid u16, kind u8, idx u8,
- *                  bits u32): hits and dropped-gem pickups, each sent for
+ *                  bits u32): hits (on loaded or spawned actors) and
+ *                  dropped-gem pickups, each sent for
  *                  MP_EVENT_RESEND_MS in every packet, applied once
  *
  * Player 0 is the host. A peer silent for MP_TIMEOUT_MS is dropped. This
@@ -61,7 +72,7 @@ typedef int mp_socket;
 #include "mp_net.h"
 #include "native_host.h"
 
-#define MP_VERSION 7
+#define MP_VERSION 9
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -72,6 +83,11 @@ typedef int mp_socket;
 #define MP_SND_QUEUE 32
 #define MP_SND_MAX_AGE_MS 300
 #define MP_HELLO_MS 500
+#define MP_PING_MS 1000
+#define MP_NO_ANSWER_MS 10000 /* joining: no answer this long, say so */
+#define MP_BUILD_LEN 16       /* the build id's bytes in HELLO and REFUSED */
+#define PK_REFUSED 0xFE       /* the same in every protocol version */
+#define MP_PING_NONE 0xFFFF
 #define MP_SEND_EVERY 2 /* VSyncs between state packets: ~30 a second */
 #define MP_PACKET_MAX 2048
 #define MP_PROGRESS_EVERY 15 /* VSyncs between progress packets */
@@ -147,7 +163,11 @@ enum {
   PK_EVENTS,
   PK_FLIGHT,
   PK_BOSS,
-  PK_KILLS
+  PK_KILLS,
+  PK_PING,
+  PK_PONG,
+  PK_LEVEL,
+  PK_SPAWNED
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -159,6 +179,7 @@ typedef struct Player {
   int have_state;
   char name[MP_NAME_LEN];
   int level, gamestate, health, lives;
+  int ping; /* ms to the host, MP_PING_NONE not known yet */
   unsigned char block[MP_SPYRO_BLOCK];
   unsigned char flame[MP_FLAME_BYTES];
   /* Its sound events: the local player's last MP_SND_RING (seq, packed sound,
@@ -185,6 +206,19 @@ static uint64_t last_hello_ms, host_last_ms;
 static uint32_t my_seq;
 static int frame_count;
 static int full_refused;
+/* Versions: this build's id (build_id.c, from tools/build_id.py), and the
+   host's when it refused this one. */
+extern const char mp_build_id[];
+static char my_build[MP_BUILD_LEN];
+static int version_refused;
+static char host_build[MP_BUILD_LEN + 1];
+static uint64_t join_since_ms; /* joining: when the first HELLO went */
+static char refused_note[64];  /* hosting: the last player refused */
+static uint64_t refused_note_ms;
+/* Ping (joining): the round trip to the host, smoothed; MP_PING_NONE until
+   the first PONG. */
+static int my_ping = MP_PING_NONE;
+static uint64_t last_ping_ms;
 static Player players[MP_MAX_PLAYERS];
 static char status[128];
 
@@ -216,7 +250,7 @@ static unsigned char remote[MP_MAX_ACTORS][MP_ACTOR_REC];
 static int remote_frame[MP_MAX_ACTORS];     /* frame_count when it came, 0 none */
 static int actor_cursor;                    /* mp_actor_in's position */
 enum { EV_HIT = 1, EV_PICKUP = 2, EV_SCENE = 3, EV_MENU = 4, EV_CLAIM = 5,
-       EV_OWNER = 6 };
+       EV_OWNER = 6, EV_SPAWN_HIT = 7 };
 
 /* A boss's inner state (src/native/game/mp/boss.c builds and reads the
    bytes), from the game that runs it: the latest one per actor, handed to
@@ -244,6 +278,26 @@ static struct {
   uint64_t ms;
   uint32_t bits[8];
 } kills_in[MP_MAX_PLAYERS];
+
+/* Each player's latest level changes (level_state.c), from PK_LEVEL. */
+#define MP_LEVEL_MAX 1400
+static struct {
+  int level;
+  int len;
+  uint64_t ms;
+  unsigned char data[MP_LEVEL_MAX];
+} level_in[MP_MAX_PLAYERS];
+
+/* Each player's spawned actors it runs (spawned.c), from PK_SPAWNED: sent
+   every game frame, so taken while younger than MP_SPAWNED_FRESH_MS. */
+#define MP_SPAWNED_MAX 1400
+#define MP_SPAWNED_FRESH_MS 300
+static struct {
+  int level;
+  int len;
+  uint64_t ms;
+  unsigned char data[MP_SPAWNED_MAX];
+} spawned_in[MP_MAX_PLAYERS];
 /* The pause menu another player last opened (1) or closed (0), -1 when
    none came; older than MP_MENU_MAX_AGE_MS, dropped. */
 #define MP_MENU_MAX_AGE_MS 3000
@@ -271,6 +325,7 @@ static uint16_t next_eid = 1;
 static uint16_t last_eid[MP_MAX_PLAYERS]; /* the newest applied, per sender */
 static int hits_in[64][2], n_hits_in;
 static int pickups_in[64], n_pickups_in;
+static int spawn_hits_in[64][3], n_spawn_hits_in; /* sender, root, bits */
 
 /* Name tags: where each remote dragon was last drawn. */
 static struct {
@@ -471,6 +526,14 @@ static int build_state(unsigned char *buf, int id, uint32_t seq,
   buf[o++] = (unsigned char)p->gamestate;
   buf[o++] = (unsigned char)p->health;
   buf[o++] = (unsigned char)(p->lives < 0 ? 0 : p->lives > 255 ? 255 : p->lives);
+  {
+    uint16_t ping = (uint16_t)(p->ping < 0 || p->ping > MP_PING_NONE
+                                   ? MP_PING_NONE
+                                   : p->ping);
+
+    memcpy(buf + o, &ping, 2);
+    o += 2;
+  }
   memcpy(buf + o, p->name, MP_NAME_LEN);
   o += MP_NAME_LEN;
   {
@@ -516,7 +579,7 @@ static int parse_state(const unsigned char *buf, int len, Player *p,
   int16_t level;
   uint16_t blen;
 
-  if (len < o + 1 + 4 + 2 + 3 + MP_NAME_LEN + 2) {
+  if (len < o + 1 + 4 + 2 + 3 + 2 + MP_NAME_LEN + 2) {
     return -1;
   }
   id = buf[o++];
@@ -528,6 +591,13 @@ static int parse_state(const unsigned char *buf, int len, Player *p,
   p->gamestate = buf[o++];
   p->health = buf[o++];
   p->lives = buf[o++];
+  {
+    uint16_t ping;
+
+    memcpy(&ping, buf + o, 2);
+    o += 2;
+    p->ping = ping;
+  }
   {
     char raw[MP_NAME_LEN + 1];
 
@@ -604,6 +674,7 @@ static void store_state(int id, const Player *in, uint32_t seq) {
   p->gamestate = in->gamestate;
   p->health = in->health;
   p->lives = in->lives;
+  p->ping = in->ping;
   memcpy(p->block, in->block, MP_SPYRO_BLOCK);
   memcpy(p->flame, in->flame, MP_FLAME_BYTES);
 }
@@ -633,6 +704,7 @@ static void read_local(Player *p) {
   }
   p->health = read_int(ADDR_SPARX_HEALTH);
   p->lives = read_int(ADDR_EXTRA_LIVES);
+  p->ping = mode == MODE_HOST ? 0 : my_ping;
   memcpy(p->block, psx(ADDR_SPYRO_BLOCK), MP_SPYRO_BLOCK);
   memcpy(p->flame, psx(ADDR_FLAME), MP_FLAME_BYTES);
 }
@@ -1066,7 +1138,7 @@ static void actor_reset(int level) {
     boss_in[k].idx = -1;
     boss_in[k].fresh = 0;
   }
-  n_hits_in = n_pickups_in = 0;
+  n_hits_in = n_pickups_in = n_spawn_hits_in = 0;
   n_scenes_in = 0; /* a scene is for the level it was started in */
 }
 
@@ -1233,7 +1305,8 @@ static void take_events(const unsigned char *buf, int len) {
     if ((int16_t)(eid - last_eid[sender]) <= 0) {
       continue; /* applied already */
     }
-    if (!in_play && (e[2] == EV_HIT || e[2] == EV_PICKUP)) {
+    if (!in_play &&
+        (e[2] == EV_HIT || e[2] == EV_PICKUP || e[2] == EV_SPAWN_HIT)) {
       break; /* for the actors: taken from a copy resent once back in play */
     }
     last_eid[sender] = eid;
@@ -1242,6 +1315,13 @@ static void take_events(const unsigned char *buf, int len) {
       hits_in[n_hits_in][0] = e[3];
       hits_in[n_hits_in][1] = (int)bits;
       n_hits_in++;
+    } else if (e[2] == EV_SPAWN_HIT && n_spawn_hits_in < 64) {
+      printf("mp: %s hit spawned actor %u of actor %d\n", players[sender].name,
+             (unsigned)(bits >> 8), e[3]);
+      spawn_hits_in[n_spawn_hits_in][0] = sender;
+      spawn_hits_in[n_spawn_hits_in][1] = e[3];
+      spawn_hits_in[n_spawn_hits_in][2] = (int)bits;
+      n_spawn_hits_in++;
     } else if (e[2] == EV_PICKUP && n_pickups_in < 64) {
       printf("mp: %s picked up a gem dropped by actor %d\n",
              players[sender].name, e[3]);
@@ -1499,6 +1579,140 @@ static void take_kills(const unsigned char *buf, int len) {
   memcpy(kills_in[sender].bits, buf + 9, 32);
 }
 
+void mp_level_out(const void *data, int len) {
+  unsigned char buf[16 + MP_LEVEL_MAX];
+  int level = read_int(ADDR_LEVEL), o;
+  int16_t lv = (int16_t)level;
+
+  if (mode == MODE_OFF || my_id < 0 || len <= 0 || len > MP_LEVEL_MAX ||
+      !valid_level(level)) {
+    return;
+  }
+  o = put_header(buf, PK_LEVEL);
+  buf[o++] = (unsigned char)my_id;
+  memcpy(buf + o, &lv, 2);
+  o += 2;
+  memcpy(buf + o, data, (size_t)len);
+  send_all(buf, o + len);
+}
+
+static void take_level(const unsigned char *buf, int len) {
+  int sender = buf[6], n = len - 9;
+  int16_t lv;
+
+  if (sender == my_id || sender >= MP_MAX_PLAYERS || n <= 0 ||
+      n > MP_LEVEL_MAX) {
+    return;
+  }
+  memcpy(&lv, buf + 7, 2);
+  level_in[sender].level = lv;
+  level_in[sender].len = n;
+  level_in[sender].ms = now_ms();
+  memcpy(level_in[sender].data, buf + 9, (size_t)n);
+}
+
+int mp_level_in(int slot, void *out, int max) {
+  int level = read_int(ADDR_LEVEL);
+  const Player *pl;
+
+  if (mode == MODE_OFF || my_id < 0 || slot < 0 || slot >= MP_MAX_PLAYERS ||
+      slot == my_id) {
+    return 0;
+  }
+  pl = &players[slot];
+  if (!pl->used || level_in[slot].level != level || pl->level != level ||
+      pl->gamestate != GS_GAMEPLAY || level_in[slot].len > max ||
+      now_ms() - level_in[slot].ms > MP_KILLS_FRESH_MS) {
+    return 0;
+  }
+  memcpy(out, level_in[slot].data, (size_t)level_in[slot].len);
+  return level_in[slot].len;
+}
+
+void mp_spawned_out(const void *data, int len) {
+  unsigned char buf[16 + MP_SPAWNED_MAX];
+  int level = read_int(ADDR_LEVEL), o;
+  int16_t lv = (int16_t)level;
+
+  if (mode == MODE_OFF || my_id < 0 || len <= 0 || len > MP_SPAWNED_MAX ||
+      level != actor_level || !valid_level(level)) {
+    return;
+  }
+  o = put_header(buf, PK_SPAWNED);
+  buf[o++] = (unsigned char)my_id;
+  memcpy(buf + o, &lv, 2);
+  o += 2;
+  memcpy(buf + o, data, (size_t)len);
+  send_all(buf, o + len);
+}
+
+static void take_spawned(const unsigned char *buf, int len) {
+  int sender = buf[6], n = len - 9;
+  int16_t lv;
+
+  if (sender == my_id || sender >= MP_MAX_PLAYERS || n <= 0 ||
+      n > MP_SPAWNED_MAX) {
+    return;
+  }
+  memcpy(&lv, buf + 7, 2);
+  spawned_in[sender].level = lv;
+  spawned_in[sender].len = n;
+  spawned_in[sender].ms = now_ms();
+  memcpy(spawned_in[sender].data, buf + 9, (size_t)n);
+}
+
+int mp_spawned_in(int slot, void *out, int max) {
+  int level = read_int(ADDR_LEVEL);
+  const Player *pl;
+
+  if (mode == MODE_OFF || my_id < 0 || slot < 0 || slot >= MP_MAX_PLAYERS ||
+      slot == my_id) {
+    return 0;
+  }
+  pl = &players[slot];
+  if (!pl->used || spawned_in[slot].level != level || pl->level != level ||
+      pl->gamestate != GS_GAMEPLAY || spawned_in[slot].len > max ||
+      now_ms() - spawned_in[slot].ms > MP_SPAWNED_FRESH_MS) {
+    return 0;
+  }
+  memcpy(out, spawned_in[slot].data, (size_t)spawned_in[slot].len);
+  return spawned_in[slot].len;
+}
+
+int mp_owner(int idx) {
+  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
+      actor_level != read_int(ADDR_LEVEL)) {
+    return -1;
+  }
+  return owner[idx];
+}
+
+int mp_my_id(void) {
+  return mode == MODE_OFF ? -1 : my_id;
+}
+
+void mp_spawn_hit_out(int root, int seq, int bits) {
+  if (mode != MODE_OFF && my_id >= 0 && root >= 0 && root < MP_MAX_ACTORS) {
+    printf("mp: hit spawned actor %d of actor %d (0x%x)\n", seq, root, bits);
+    add_event(EV_SPAWN_HIT, root,
+              ((uint32_t)(seq & 0xFFFF) << 8) | (uint32_t)(bits & 0xFF));
+  }
+}
+
+int mp_spawn_hits_in(int *dst, int max) {
+  int n = n_spawn_hits_in < max ? n_spawn_hits_in : max;
+
+  for (int i = 0; i < n; i++) {
+    dst[3 * i] = spawn_hits_in[i][0];
+    dst[3 * i + 1] = spawn_hits_in[i][1];
+    dst[3 * i + 2] = spawn_hits_in[i][2];
+  }
+  memmove(spawn_hits_in, spawn_hits_in + n,
+          sizeof(spawn_hits_in[0]) * (size_t)(n_spawn_hits_in - n));
+  n_spawn_hits_in -= n;
+  return n;
+}
+
 int mp_kills_union(uint32_t *out) {
   int level = read_int(ADDR_LEVEL), n = 0;
 
@@ -1635,6 +1849,69 @@ static int find_client(const struct sockaddr_in *from) {
   return -1;
 }
 
+/* --- versions ------------------------------------------------------------ */
+
+/* A HELLO from a player on this protocol and this very build. */
+static int hello_matches(const unsigned char *buf, int len) {
+  return buf[4] == MP_VERSION && len >= 6 + MP_NAME_LEN + MP_BUILD_LEN &&
+         memcmp(buf + 6 + MP_NAME_LEN, my_build, MP_BUILD_LEN) == 0;
+}
+
+/* Host: a player on another version asked to join. Told so (a REFUSED, laid
+   out the same in every version), and logged once in a while. */
+static void refuse(const unsigned char *buf, int len,
+                   const struct sockaddr_in *from) {
+  static struct sockaddr_in last;
+  static uint64_t last_ms;
+  unsigned char out[6 + MP_BUILD_LEN];
+  uint64_t now = now_ms();
+
+  memcpy(out, "SPMP", 4);
+  out[4] = MP_VERSION;
+  out[5] = PK_REFUSED;
+  memcpy(out + 6, my_build, MP_BUILD_LEN);
+  send_to(from, out, sizeof(out));
+  if (!same_addr(&last, from) || now - last_ms > 30000) {
+    char raw[MP_NAME_LEN + 1] = "?", name[MP_NAME_LEN];
+
+    if (len >= 6 + MP_NAME_LEN) {
+      memcpy(raw, buf + 6, MP_NAME_LEN);
+      raw[MP_NAME_LEN] = '\0';
+    }
+    set_name(name, raw);
+    printf("mp: %s (%s) runs a different version of the game: refused "
+           "(they need the same spyro.exe as the host)\n",
+           name, inet_ntoa(from->sin_addr));
+    snprintf(refused_note, sizeof(refused_note),
+             "Refused %s: different game version", name);
+    refused_note_ms = now;
+    last = *from;
+    last_ms = now;
+  }
+}
+
+/* Joining: the host runs another version. No more HELLOs: this copy can
+   not join until it is the same build as the host's. */
+static void refused(const unsigned char *buf, int len,
+                    const struct sockaddr_in *from) {
+  if (!same_addr(from, &host_addr) || version_refused) {
+    return;
+  }
+  version_refused = 1;
+  memset(host_build, 0, sizeof(host_build));
+  if (len >= 6 + MP_BUILD_LEN) {
+    memcpy(host_build, buf + 6, MP_BUILD_LEN);
+    for (int i = 0; i < MP_BUILD_LEN; i++) {
+      if (host_build[i] != '\0' && (host_build[i] < 0x20 || host_build[i] > 0x7E)) {
+        host_build[i] = '?';
+      }
+    }
+  }
+  printf("mp: the host runs a different version of the game (host %s, this "
+         "one %.*s): get the same spyro.exe as the host to join\n",
+         host_build[0] ? host_build : "older", MP_BUILD_LEN, my_build);
+}
+
 static void host_packet(const unsigned char *buf, int len,
                         const struct sockaddr_in *from) {
   unsigned char out[16];
@@ -1695,11 +1972,17 @@ static void host_packet(const unsigned char *buf, int len,
   case PK_EVENTS:
   case PK_BOSS:
   case PK_KILLS:
+  case PK_LEVEL:
+  case PK_SPAWNED:
     if (id < 0 || len < 10 || buf[6] != id) {
       return;
     }
     relay(id, buf, len);
-    if (buf[5] == PK_KILLS) {
+    if (buf[5] == PK_SPAWNED) {
+      take_spawned(buf, len);
+    } else if (buf[5] == PK_LEVEL) {
+      take_level(buf, len);
+    } else if (buf[5] == PK_KILLS) {
       take_kills(buf, len);
     } else if (buf[5] == PK_ACTORS) {
       take_actors(buf, len);
@@ -1744,6 +2027,13 @@ static void host_packet(const unsigned char *buf, int len,
     auth_now = 1; /* also the answer when it was already the group's */
     break;
   }
+  case PK_PING:
+    if (id >= 0 && len >= 10) {
+      o = put_header(out, PK_PONG);
+      memcpy(out + o, buf + 6, 4);
+      send_to(from, out, o + 4);
+    }
+    break;
   case PK_BYE:
     if (id >= 0) {
       printf("mp: %s left\n", players[id].name);
@@ -1775,6 +2065,24 @@ static void client_packet(const unsigned char *buf, int len,
     if (len >= 7 && buf[6] > 0 && buf[6] < MP_MAX_PLAYERS && my_id != buf[6]) {
       my_id = buf[6];
       printf("mp: joined as player %d\n", my_id + 1);
+    }
+    break;
+  case PK_PONG:
+    if (len >= 10) {
+      uint32_t stamp;
+      int rtt;
+
+      memcpy(&stamp, buf + 6, 4);
+      rtt = (int)((uint32_t)now_ms() - stamp);
+      if (rtt >= 0 && rtt < 60000) {
+        static uint64_t logged_ms;
+
+        my_ping = my_ping == MP_PING_NONE ? rtt : (my_ping * 3 + rtt) / 4;
+        if (logged_ms == 0 || now_ms() - logged_ms >= 30000) {
+          printf("mp: ping %d ms\n", my_ping);
+          logged_ms = now_ms();
+        }
+      }
     }
     break;
   case PK_FULL:
@@ -1814,6 +2122,16 @@ static void client_packet(const unsigned char *buf, int len,
   case PK_KILLS:
     if (len >= 10) {
       take_kills(buf, len);
+    }
+    break;
+  case PK_LEVEL:
+    if (len >= 10) {
+      take_level(buf, len);
+    }
+    break;
+  case PK_SPAWNED:
+    if (len >= 10) {
+      take_spawned(buf, len);
     }
     break;
   case PK_AUTH: {
@@ -1889,6 +2207,14 @@ void mp_init(int m, const char *address, int port, const char *name) {
     }
   }
   set_name(my_name, name);
+  memset(my_build, 0, sizeof(my_build));
+  memcpy(my_build, mp_build_id,
+         strlen(mp_build_id) < MP_BUILD_LEN ? strlen(mp_build_id)
+                                            : MP_BUILD_LEN);
+  if (getenv("SPYROMP_TEST_BUILD") != NULL) { /* test: pose as another build */
+    memset(my_build, 0, sizeof(my_build));
+    strncpy(my_build, getenv("SPYROMP_TEST_BUILD"), MP_BUILD_LEN);
+  }
   my_key = (uint32_t)SDL_GetPerformanceCounter() ^ (uint32_t)(uintptr_t)&my_key;
   my_key = my_key * 2654435761u | 1u;
   sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -1961,7 +2287,19 @@ void mp_frame(void) {
     if (n <= 0) {
       break;
     }
-    if (n < 6 || memcmp(buf, "SPMP", 4) != 0 || buf[4] != MP_VERSION) {
+    if (n < 6 || memcmp(buf, "SPMP", 4) != 0) {
+      continue;
+    }
+    /* Versions first: HELLO and REFUSED keep their place in every one. */
+    if (mode == MODE_HOST && buf[5] == PK_HELLO && !hello_matches(buf, n)) {
+      refuse(buf, n, &from);
+      continue;
+    }
+    if (mode == MODE_JOIN && buf[5] == PK_REFUSED) {
+      refused(buf, n, &from);
+      continue;
+    }
+    if (buf[4] != MP_VERSION) {
       continue;
     }
     if (mode == MODE_HOST) {
@@ -1989,12 +2327,26 @@ void mp_frame(void) {
       memset(players, 0, sizeof(players));
       have_auth = 0; /* keep adopted: the progress stays, re-sent on return */
     }
-    if (my_id < 0 && now - last_hello_ms >= MP_HELLO_MS) {
+    if (my_id < 0 && !version_refused && now - last_hello_ms >= MP_HELLO_MS) {
       int o = put_header(buf, PK_HELLO);
 
       memcpy(buf + o, my_name, MP_NAME_LEN);
-      send_to(&host_addr, buf, o + MP_NAME_LEN);
+      memcpy(buf + o + MP_NAME_LEN, my_build, MP_BUILD_LEN);
+      send_to(&host_addr, buf, o + MP_NAME_LEN + MP_BUILD_LEN);
+      if (join_since_ms == 0) {
+        join_since_ms = now;
+      }
       last_hello_ms = now;
+    }
+    if (my_id < 0) {
+      my_ping = MP_PING_NONE;
+    } else if (now - last_ping_ms >= MP_PING_MS) {
+      int o = put_header(buf, PK_PING);
+      uint32_t stamp = (uint32_t)now;
+
+      memcpy(buf + o, &stamp, 4);
+      send_to(&host_addr, buf, o + 4);
+      last_ping_ms = now;
     }
   }
 
@@ -2071,6 +2423,44 @@ void mp_frame(void) {
           near_at--;
         }
       }
+      {
+        /* SPYROMP_TEST_SPAWN=frame:op:type:arg,... (spawned.c), and the
+           spawned actors' counts every 150 frames while it is set. */
+        static int sp_init, sp_n, sp_at[8], sp_op[8], sp_type[8], sp_arg[8];
+
+        if (!sp_init) {
+          const char *v = getenv("SPYROMP_TEST_SPAWN");
+
+          sp_init = 1;
+          while (v != NULL && sp_n < 8 &&
+                 sscanf(v, "%d:%d:%d:%d", &sp_at[sp_n], &sp_op[sp_n],
+                        &sp_type[sp_n], &sp_arg[sp_n]) == 4) {
+            sp_n++;
+            v = strchr(v, ',');
+            v = v != NULL ? v + 1 : NULL;
+          }
+        }
+        for (int k = 0; k < sp_n; k++) {
+          if (sp_at[k] > 0 && native_frames_run() >= sp_at[k] &&
+              gs == GS_GAMEPLAY) {
+            printf("mp: test: spawn op %d on type %d: actor %d\n", sp_op[k],
+                   sp_type[k],
+                   (int)w2c_spyro_native_mp_test_spawned(
+                       native_instance(), (u32)sp_op[k], (u32)sp_type[k],
+                       (u32)sp_arg[k]));
+            sp_at[k] = 0;
+          }
+        }
+        if (sp_n > 0 && native_frames_run() % 150 == 0 && gs == GS_GAMEPLAY) {
+          int c = (int)w2c_spyro_native_mp_test_spawned(native_instance(), 0,
+                                                         0, 0);
+
+          printf("mp: test: frame %d spawned: %d ours, %d paired, %d made, "
+                 "%d set aside\n",
+                 native_frames_run(), c & 0xFF, (c >> 8) & 0xFF,
+                 (c >> 16) & 0xFF, (c >> 24) & 0xFF);
+        }
+      }
       if (getenv("SPYROMP_TEST_SCENE") != NULL) {
         static int last_boss = -1;
         int b = (int)w2c_spyro_native_mp_test_boss(native_instance(), 13);
@@ -2089,6 +2479,18 @@ void mp_frame(void) {
           scene_kind == 17) {
         printf("mp: test: picked up the gem of actor %d\n",
                (int)w2c_spyro_native_mp_test_pick(native_instance()));
+        test_scene = 0;
+      }
+      if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 21) {
+        printf("mp: test: stood on %d switches\n",
+               (int)w2c_spyro_native_mp_test_switches(native_instance()));
+        test_scene = 0;
+      }
+      if (test_scene > 0 && native_frames_run() >= test_scene &&
+          scene_kind == 20) {
+        printf("mp: test: started %d chunk animations\n",
+               (int)w2c_spyro_native_mp_test_level(native_instance()));
         test_scene = 0;
       }
       if (test_scene > 0 && native_frames_run() >= test_scene &&
@@ -2319,6 +2721,16 @@ int mp_join_level(void) {
   return group_level;
 }
 
+int mp_status_error(void) {
+  if (mode == MODE_HOST) {
+    return refused_note_ms != 0 && now_ms() - refused_note_ms < 15000;
+  }
+  return mode == MODE_JOIN &&
+         (version_refused || (full_refused && my_id < 0) ||
+          (my_id < 0 && join_since_ms != 0 &&
+           now_ms() - join_since_ms > MP_NO_ANSWER_MS));
+}
+
 const char *mp_status(void) {
   int n = 0;
 
@@ -2326,11 +2738,23 @@ const char *mp_status(void) {
     n += players[i].used;
   }
   if (mode == MODE_HOST) {
-    snprintf(status, sizeof(status), "Hosting - %d player%s", n,
-             n == 1 ? "" : "s");
+    if (mp_status_error()) {
+      snprintf(status, sizeof(status), "%s", refused_note);
+    } else {
+      snprintf(status, sizeof(status), "Hosting - %d player%s", n,
+               n == 1 ? "" : "s");
+    }
   } else if (mode == MODE_JOIN) {
-    if (full_refused && my_id < 0) {
+    if (version_refused) {
+      snprintf(status, sizeof(status),
+               "Different game version than the host: can't join");
+    } else if (full_refused && my_id < 0) {
       snprintf(status, sizeof(status), "Game is full");
+    } else if (my_id < 0 && join_since_ms != 0 &&
+               now_ms() - join_since_ms > MP_NO_ANSWER_MS) {
+      snprintf(status, sizeof(status),
+               "No answer from %s:%d (address, port, or game version?)",
+               inet_ntoa(host_addr.sin_addr), ntohs(host_addr.sin_port));
     } else if (my_id < 0) {
       snprintf(status, sizeof(status), "Connecting to %s:%d...",
                inet_ntoa(host_addr.sin_addr), ntohs(host_addr.sin_port));
@@ -2382,6 +2806,7 @@ int mp_players(MpPlayerInfo *out, int max) {
     out[k].gamestate = p->gamestate;
     out[k].health = p->health;
     out[k].lives = p->lives;
+    out[k].ping_ms = i == 0 ? 0 : p->ping == MP_PING_NONE ? -1 : p->ping;
     out[k].age_ms = i == my_id ? 0 : (int)(now - p->last_ms);
     k++;
   }

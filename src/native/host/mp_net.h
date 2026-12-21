@@ -32,6 +32,7 @@ typedef struct MpPlayerInfo {
   int gamestate; /* g_nGamestate */
   int health;    /* Sparx: 0 none .. 3 gold */
   int lives;     /* extra lives */
+  int ping_ms;   /* round trip to the host; 0 for the host, -1 not known */
   int age_ms;    /* since its last state arrived (0 for the local player) */
 } MpPlayerInfo;
 
@@ -117,7 +118,25 @@ void mp_pickup_out(int pool_index);
 int mp_pickups_in(int *dst, int max);
 
 /* For the player list: one line of status, and the players in id order. */
+/* Level changes (src/native/game/mp/level_state.c): this game's, sent to
+   the others; and player SLOT's latest, when fresh and in this level (its
+   length, else 0). */
+void mp_level_out(const void *data, int len);
+int mp_level_in(int slot, void *out, int max);
+/* Spawned actors (src/native/game/mp/spawned.c): this game's blob out, and
+   player SLOT's latest while fresh; who runs loaded actor IDX (-1 none) and
+   this game's player id; hits on spawned actors (sender, root, seq<<8|bits). */
+void mp_spawned_out(const void *data, int len);
+int mp_spawned_in(int slot, void *out, int max);
+int mp_owner(int idx);
+int mp_my_id(void);
+void mp_spawn_hit_out(int root, int seq, int bits);
+int mp_spawn_hits_in(int *dst, int max);
+
 const char *mp_status(void);
+/* 1 when the status line is a problem: a different game version, a full
+   game, no answer from the host (or, hosting, a player just refused). */
+int mp_status_error(void);
 int mp_players(MpPlayerInfo *out, int max);
 
 #ifdef __cplusplus

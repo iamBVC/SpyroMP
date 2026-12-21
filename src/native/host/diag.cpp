@@ -446,9 +446,13 @@ static void draw_players(void) {
           ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
   ImGui::PushFont(NULL, size * 0.75f);
-  ImGui::TextDisabled("%s", mp_status());
+  if (mp_status_error()) {
+    ImGui::TextColored(ImVec4(0.96f, 0.38f, 0.36f, 1), "%s", mp_status());
+  } else {
+    ImGui::TextDisabled("%s", mp_status());
+  }
   ImGui::PopFont();
-  if (n > 0 && ImGui::BeginTable("##plist", 3,
+  if (n > 0 && ImGui::BeginTable("##plist", 4,
                                  ImGuiTableFlags_SizingFixedFit |
                                      ImGuiTableFlags_NoHostExtendX)) {
     for (int i = 0; i < n; i++) {
@@ -469,6 +473,13 @@ static void draw_players(void) {
       }
       ImGui::TableNextColumn();
       ImGui::Text("x%d", p->lives);
+      ImGui::TableNextColumn();
+      if (!p->host && p->ping_ms >= 0) {
+        ImGui::TextColored(p->ping_ms > 250   ? ImVec4(0.96f, 0.38f, 0.36f, 1)
+                           : p->ping_ms > 120 ? ImVec4(0.95f, 0.80f, 0.35f, 1)
+                                              : ImVec4(0.70f, 0.72f, 0.78f, 1),
+                           "%d ms", p->ping_ms);
+      }
     }
     ImGui::EndTable();
   }

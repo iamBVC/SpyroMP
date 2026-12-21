@@ -17,6 +17,8 @@
 #include "vecmath.h"
 #include "world_collision.h"
 
+void MpWrapLevelSpawn(void); /* src/native/game/mp/spawned.c */
+
 /* Publish the loaded level sample-bank header/entry pointers, and (when
    relocate != 0) patch each entry's leading file-relative sample offset to
    absolute by adding the SPU_SAMPLE_BASE (0x1010) SPU RAM base. Entries are
@@ -1312,6 +1314,7 @@ void ApplyPerLevelGlobalsTable(void) {
     break;
   }
   g_pLevelDataBuffer = g_pLoadStagingBuffer;
+  MpWrapLevelSpawn(); /* src/native/game/mp/spawned.c */
 }
 
 #define VREAD(sym) (*(void *volatile *)&(sym))

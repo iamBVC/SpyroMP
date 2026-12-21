@@ -372,6 +372,51 @@ void w2c_host_mp_claim(struct w2c_host *h, u32 idx) {
   mp_claim((int)idx);
 }
 
+void w2c_host_mp_level_out(struct w2c_host *h, u32 data, u32 len) {
+  (void)h;
+  if (len <= 4096) {
+    mp_level_out(PTR(data), (int)len);
+  }
+}
+
+u32 w2c_host_mp_level_in(struct w2c_host *h, u32 slot, u32 out, u32 max) {
+  (void)h;
+  return (u32)mp_level_in((int)slot, PTR(out), (int)max);
+}
+
+void w2c_host_mp_spawned_out(struct w2c_host *h, u32 data, u32 len) {
+  (void)h;
+  if (len <= 4096) {
+    mp_spawned_out(PTR(data), (int)len);
+  }
+}
+
+u32 w2c_host_mp_spawned_in(struct w2c_host *h, u32 slot, u32 out, u32 max) {
+  (void)h;
+  return (u32)mp_spawned_in((int)slot, PTR(out), (int)max);
+}
+
+u32 w2c_host_mp_owner(struct w2c_host *h, u32 idx) {
+  (void)h;
+  return (u32)mp_owner((int)idx);
+}
+
+u32 w2c_host_mp_my_id(struct w2c_host *h) {
+  (void)h;
+  return (u32)mp_my_id();
+}
+
+void w2c_host_mp_spawn_hit_out(struct w2c_host *h, u32 root, u32 seq,
+                               u32 bits) {
+  (void)h;
+  mp_spawn_hit_out((int)root, (int)seq, (int)bits);
+}
+
+u32 w2c_host_mp_spawn_hits_in(struct w2c_host *h, u32 buf, u32 max) {
+  (void)h;
+  return (u32)mp_spawn_hits_in((int *)PTR(buf), (int)max);
+}
+
 void w2c_host_mp_boss_out(struct w2c_host *h, u32 idx, u32 data, u32 len) {
   (void)h;
   if (len <= 4096) {

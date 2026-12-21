@@ -129,6 +129,20 @@ add_custom_command(
             ${spyrotool_sources}
     COMMENT "data-image: main + overlay data from asm")
 
+# A hash of the game and host code (mp_build_id): players on different builds
+# are refused (src/native/host/mp_net.c).
+file(GLOB host_sources CONFIGURE_DEPENDS
+    ${ROOT}/src/native/host/*.c ${ROOT}/src/native/host/*.cpp
+    ${ROOT}/src/native/host/*.h)
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/build_id.c
+    COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/build_id.py
+            -o ${CMAKE_BINARY_DIR}/build_id.c
+            ${out}.c ${CMAKE_BINARY_DIR}/data_image.c ${host_sources}
+    DEPENDS ${ROOT}/tools/build_id.py ${out}.c ${CMAKE_BINARY_DIR}/data_image.c
+            ${host_sources}
+    COMMENT "build id")
+
 set(WASM2C_SOURCES ${WASM2C_RT}/wasm-rt-impl.c ${WASM2C_RT}/wasm-rt-mem-impl.c)
 
 # --- 2. PsyZ platform layer, native ------------------------------------------
@@ -183,6 +197,7 @@ add_executable(spyro
     ${CMAKE_BINARY_DIR}/spyro_w.c
     ${CMAKE_BINARY_DIR}/spyro_w_got.c
     ${CMAKE_BINARY_DIR}/data_image.c
+    ${CMAKE_BINARY_DIR}/build_id.c
     ${WASM2C_SOURCES})
 target_include_directories(spyro PRIVATE
     ${CMAKE_BINARY_DIR} ${WASM2C_RT} ${ROOT}/src/native/host ${TOMLC17})

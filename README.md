@@ -56,10 +56,12 @@ of this repository.
 - Memory card saves in a standard 128 KiB `.mcd` file.
 - **Online co-op** (UDP, one player hosts, up to 16 players):
   - every player sees the others' dragons, with their names above them;
-  - a player list with each player's health (Sparx's colour) and lives;
+  - a player list with each player's health (Sparx's colour), lives and
+    ping (the round trip to the host, in milliseconds);
   - shared progress: gems, dragons and eggs collected by anyone count for
     everyone;
-  - enemies and other level actors are kept in sync;
+  - enemies and other level actors are kept in sync, along with the riders,
+    boulders, platforms and mines spawned during play;
   - the group always travels together: when one player enters a portal, the
     others follow with the same flight and treasure tally;
   - the other players' flame breath, Sparx and sounds (positioned in 3D and
@@ -159,9 +161,11 @@ L3+R3) toggles a diagnostics overlay.
 ## Online co-op
 
 One player **hosts**, the others **join** with the host's address. Everyone
-needs their own copy of the game, built from the same version of this
-repository: the network protocol is versioned and mismatched builds can't
-connect.
+needs their own copy of the game, and the same `spyro.exe` as the host: each
+build carries an id made from its code, and the host refuses a player whose
+build is different. Both see it in the player list (and the log): the host
+names the player refused, and the player is told to get the host's version.
+Share the package made by `Package.bat` again after every rebuild.
 
 ### Hosting
 
@@ -242,7 +246,9 @@ and the others follow it move by move, so everyone sees the same fight and
 the same defeat. A player who hits the boss takes it over for a few seconds,
 so the hit is judged from where they stand (behind Doctor Shemp, in
 Blowhard's sight). The boss's shots and rocks fly in every game, and they hurt
-any player they reach.
+any player they reach. Its camera shots, and the moments it freezes the
+controls, are only for the players near it: a player far from the fight
+keeps their own camera and controls.
 
 **Joining late.** A player who joins, arrives in a level later than the
 others, or respawns, finds the actors the group defeated in this visit of
@@ -250,6 +256,22 @@ the level gone (after a few seconds), and a boss at the point the group
 reached. A defeated enemy whose gems nobody has picked up yet leaves them
 in every game, so anyone can pick them up; they then count for the group
 and go from the other games.
+
+**Doors, switches and moving scenery.** Doors, bridges and platforms that
+someone has opened or moved, and switches and other fixed props someone has
+set off (checkpoints included), are found that way by a player who joins or
+arrives later, and by one who was elsewhere when it happened (after a few
+seconds). A piece that was changed in more than one game is left as each
+game has it.
+
+**Things spawned during play.** The few things a level spawns while it runs
+that matter to the game are the same in every game: Blowhard's rim riders,
+the boulders thrown in Tree Tops and Metalhead, Metalhead's floating
+platforms, Gnorc Cove's mines and barrels, and the swooper a knocked brawler
+in Dry Canyon lets go. The game of the player nearest to whatever spawned
+them runs them, and the others show them where it has them; hitting one
+counts in every game. Shots, sparks, debris and other short effects stay each
+game's own.
 
 **Eggs.** An egg thief caught by one player is caught for everyone, and the
 egg counts once, for the group.
@@ -336,18 +358,17 @@ of `src/native/host/main.c`.
 
 ## Known limitations
 
-- In a boss fight, a player far from the one the boss goes after does not
-  get the camera shots and does not freeze while they play.
-- Actors spawned during play (shots, rocks, platforms, enemies that other
-  enemies release) are not shared: each game has its own. This is fine for
-  bosses, but where an enemy spawns others, players may see different ones.
-- World animations (doors, platforms, moving scenery) are only shared when
-  an event that is shared starts them (a defeated enemy, a scene). One that
-  starts in another way may be open for one player and closed for another.
-- A player who joins or arrives during a level finds the enemies the group
-  defeated already gone and a boss at the point the group reached, but not
-  other changes to the level: switches, and doors or platforms that the
-  game moves in other ways than a defeat.
+- Of the actors spawned during play, only the kinds listed under "Things
+  spawned during play" are shared; other spawns (shots, debris, effects)
+  differ from game to game. A boulder or platform that another player's game
+  has and this one does not yet is shown here; one this game spawned that the
+  other player's has not is hidden. For a moment after the player who runs
+  them changes, each game may show its own.
+- Doors and props reach the state another player left them in, but not
+  always the way there: a door opened elsewhere is found open (or opening)
+  a few seconds later, without the scene that plays when it opens. A prop
+  that moves on its own after being set off (rather than standing still) is
+  not shared.
 - If a player disconnects during a boss fight, another takes the boss over
   only after about a second.
 - If the host quits, the game ends for everyone; there is no host migration.
