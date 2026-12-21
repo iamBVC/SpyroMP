@@ -1585,6 +1585,27 @@ void mp_frame(void) {
       }
     }
 
+    {
+      static int test_scene = -1, scene_kind, scene_arg; /* SPYROMP_TEST_SCENE */
+
+      if (test_scene < 0) {
+        const char *v = getenv("SPYROMP_TEST_SCENE");
+
+        test_scene = 0;
+        if (v != NULL && sscanf(v, "%d:%d:%d", &test_scene, &scene_kind,
+                                &scene_arg) != 3) {
+          test_scene = 0;
+        }
+      }
+      if (test_scene > 0 && native_frames_run() >= test_scene && gs == GS_GAMEPLAY) {
+        printf("mp: test scene %d (%d): %d\n", scene_kind, scene_arg,
+               (int)w2c_spyro_native_mp_test_scene(native_instance(),
+                                                   (u32)scene_kind,
+                                                   (u32)scene_arg));
+        test_scene = 0;
+      }
+    }
+
     if (gs == GS_TITLE && adopted) {
       adopted = 0; /* a new game or another save: start sharing again */
       printf("mp: back on the title screen\n");

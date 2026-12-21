@@ -53,6 +53,7 @@ enum { SC_RESCUE = 1, SC_TALK = 2, SC_ENDING = 3 };
 #define TALK_STATE(b, w) ((int)(((b) >> (18 + 2 * (w))) & 3))
 
 static int s_remote_talk;    /* the dialogue running is another player's */
+static int s_was_in_play;    /* the last MpSyncScenes found this game in play */
 static int s_rescues[8];     /* statues freed elsewhere, from progress */
 static int s_n_rescues;
 
@@ -200,10 +201,15 @@ void MpSyncScenes(void) {
   unsigned int ev[2];
 
   if (g_nGamestate != GS_GAMEPLAY) {
-    ReportLocalScene(); /* the actors just started one */
+    if (s_was_in_play) {
+      ReportLocalScene(); /* the actors just started one */
+    }
+    s_was_in_play = 0;
     return;
   }
   s_remote_talk = 0;
+  /* A scene started below is another player's: not sent back. */
+  s_was_in_play = 0;
   while (s_n_rescues > 0) {
     int idx = s_rescues[0], started;
 
@@ -234,6 +240,7 @@ void MpSyncScenes(void) {
       return;
     }
   }
+  s_was_in_play = 1;
 }
 
 /* Called at the top of ActorCutscene_Update: a dialogue only watched closes
@@ -249,4 +256,38 @@ int MpCloseWatchedTalk(void) {
   s_remote_talk = 0;
   g_pfnLevelOnSaveMenuExit();
   return 1;
+}
+
+/* Test hook (SPYROMP_TEST_SCENE=frame:kind:arg in mp_net.c): starts a scene
+   here the way the game does, so it goes to the others. KIND 2: the level's
+   first talking dragon, at page ARG; KIND 3: ending ARG. 1 if it started. */
+__attribute__((export_name("native_mp_test_scene"))) int
+native_mp_test_scene(int kind, int arg) {
+  int i, started = 0;
+
+  if (g_nGamestate != GS_GAMEPLAY) {
+    return 0;
+  }
+  if (kind == SC_TALK) {
+    for (i = 0; &g_pActorListBase[i] < g_pActorPoolDynBase; i++) {
+      if (g_pActorListBase[i].type == ACTOR_TYPE_HOME_TALKER &&
+          g_pActorListBase[i].mode < ACTOR_MODE_DORMANT) {
+        unsigned int bits = (unsigned int)i | (unsigned int)(arg & 0xFF) << 10;
+        int w;
+
+        for (w = 0; w < 6; w++) {
+          bits |= (unsigned int)(g_abWorldBalloonistState[w] & 3) << (18 + 2 * w);
+        }
+        started = PlayTalk(bits);
+        break;
+      }
+    }
+  } else if (kind == SC_ENDING) {
+    started = PlayEnding((unsigned int)arg);
+  }
+  s_remote_talk = 0;
+  if (started) {
+    ReportLocalScene();
+  }
+  return started;
 }
