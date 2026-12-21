@@ -71,6 +71,7 @@
 #include "config.h"
 #include "data_image.h"
 #include "diag.h"
+#include "firewall.h"
 #include "mp_net.h"
 #include "native_host.h"
 #include "script.h"
@@ -1104,6 +1105,10 @@ int main(int argc, char **argv) {
   }
   diag_init(cfg.overlay);
   mp_init(cfg.mp_mode, cfg.mp_address, cfg.mp_port, cfg.mp_name);
+  if (cfg.mp_mode == 1 /* multiplayer.mode "host" */ && mp_active() &&
+      !headless) {
+    firewall_open_port(cfg.mp_port); /* players from outside can get in */
+  }
   skipping_intro = !run_stub && cfg.start_level != 0;
   waiting_for_host = !run_stub && cfg.start_level == 0 && mp_active() &&
                      cfg.mp_mode == 2 /* multiplayer.mode "join" */;

@@ -181,6 +181,7 @@ set_target_properties(imgui PROPERTIES CXX_STANDARD 17)
 add_executable(spyro
     ${ROOT}/src/native/host/main.c
     ${ROOT}/src/native/host/mp_net.c
+    ${ROOT}/src/native/host/firewall.c
     ${ROOT}/src/native/host/config.c
     ${ROOT}/src/native/host/diag.cpp
     ${ROOT}/src/native/host/diag_stats.c
@@ -208,7 +209,7 @@ set_source_files_properties(${ROOT}/src/native/host/imports.c PROPERTIES
     INCLUDE_DIRECTORIES ${PSYZ}/include)
 target_link_libraries(spyro PRIVATE psyz_platform imgui)
 if(WIN32)
-  target_link_libraries(spyro PRIVATE ws2_32)
+  target_link_libraries(spyro PRIVATE ws2_32 shell32)
 endif()
 if(NOT MSVC)
   target_link_libraries(spyro PRIVATE m)

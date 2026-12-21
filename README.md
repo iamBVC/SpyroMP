@@ -176,9 +176,13 @@ Share the package made by `Package.bat` again after every rebuild.
 Start or load a game from the title menu as usual. The host's save is the
 group's save: its progress becomes everyone's.
 
-The host must accept **UDP port 47300** (or the port set in `spyro.toml`):
-allow it through the Windows firewall and, for players outside your local
-network, forward it on your router.
+The host must accept **UDP port 47300** (or the port set in `spyro.toml`).
+The first time you host, the game looks for its Windows Firewall rule
+("SpyroMP UDP 47300") and, if it is missing, asks Windows to add it: accept
+the administrator prompt once, and the rule stays for later games. If you
+decline, players from other PCs may not get in. For players outside your
+local network, also forward that UDP port on your router to this PC (give
+the PC a fixed address in the router, so the forward keeps pointing at it).
 
 ### Joining
 
