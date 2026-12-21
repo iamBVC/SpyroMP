@@ -29,6 +29,8 @@
 #include "title_state.h"
 #include "vecmath.h"
 
+void MpRescueEnd(void); /* src/native/game/mp/scenes.c */
+
 /* Brings the console hardware subsystems back to a known idle state: blanks the
    display, re-inits the CD, clears the CD read callback, the VSync callback and
    pad comms, resets the GPU, then runs the libapi reset helper.
@@ -608,6 +610,7 @@ void EndDragonRescueToWorld(void) {
     rec->anim = CHECKPT_ANIM_REST;
     rec->mode = CHECKPT_ARMED;
   }
+  MpRescueEnd(); /* src/native/game/mp/scenes.c */
   ResetSpyroEntity(RESET_SPYRO_FULL);
   cam = g_apCameraAnchorBlock;
   snap = g_anSpyroInputBlankBlock;

@@ -42,6 +42,7 @@ void host_mp_menu_out(int open);
 __attribute__((import_module("host"), import_name("mp_menu_next")))
 int host_mp_menu_next(void);
 
+int printf(const char *fmt, ...);
 extern int g_nActorCutsceneDialogPage;
 extern int g_nActorCutsceneDialogVariant;
 extern struct Actor *g_pActorCutsceneActor;
@@ -73,6 +74,11 @@ static int s_remote_talk;    /* the dialogue running is another player's */
 static int s_was_in_play;    /* the last MpSyncScenes found this game in play */
 static int s_rescues[8];     /* statues freed elsewhere, from progress */
 static int s_n_rescues;
+/* Where this player's dragon stood when another player's rescue began: put
+   back when it ends (MpRescueEnd), as the scene moves it before the statue. */
+static int s_rescue_saved;
+static int s_rescue_pos[3];
+static unsigned char s_rescue_euler[3];
 
 /* --- this game's scenes, out ------------------------------------------------ */
 
@@ -122,6 +128,12 @@ static int PlayRescue(int idx) {
     DespawnActorRecord(a);
     return 1;
   }
+  CopyVector(s_rescue_pos, g_anSpyroWorldPos);
+  /* The body's angles (what is drawn), as the reset rebuilds them. */
+  s_rescue_euler[0] = (unsigned char)(g_nSpyroBodyPitch >> 4);
+  s_rescue_euler[1] = (unsigned char)(g_nSpyroBodyRoll >> 4);
+  s_rescue_euler[2] = (unsigned char)(g_nSpyroBodyYaw >> 4);
+  s_rescue_saved = 1;
   a->mode = STATUE_RESCUING;
   a->rotX = st->rotX;
   a->rotY = st->rotY;
@@ -151,6 +163,25 @@ static int PlayRescue(int idx) {
     g_anSpyroRequestVelocity[2] = 0;
   }
   return 1;
+}
+
+/* Called by EndDragonRescueToWorld before it resets Spyro and puts the
+   camera back on him: after another player's rescue, this player's dragon
+   goes back where it stood (the player who freed the dragon stays before
+   the statue, as in the game). */
+void MpRescueEnd(void) {
+  if (!s_rescue_saved) {
+    return;
+  }
+  s_rescue_saved = 0;
+  printf("mp: back where this dragon stood before the rescue (from %d %d %d "
+         "to %d %d %d)\n",
+         g_anSpyroWorldPos[0], g_anSpyroWorldPos[1], g_anSpyroWorldPos[2],
+         s_rescue_pos[0], s_rescue_pos[1], s_rescue_pos[2]);
+  CopyVector(g_anSpyroWorldPos, s_rescue_pos);
+  g_abSpyroPersistentEuler[0] = s_rescue_euler[0];
+  g_abSpyroPersistentEuler[1] = s_rescue_euler[1];
+  g_abSpyroPersistentEuler[2] = s_rescue_euler[2];
 }
 
 /* As the talking dragon's own trigger does, with the sender's page. */
