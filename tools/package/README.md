@@ -36,7 +36,9 @@ value typed, which is saved in `name.txt` and `host.txt`.
 | Inventory (Select) | Backspace |
 | Microphone on/off | V |
 
-A controller works too.
+A controller works too. With `spyro.example.toml` copied as `spyro.toml` (see
+Settings below), left Shift also charges, the left mouse button flames and the
+right one looks.
 
 ## Voice chat
 

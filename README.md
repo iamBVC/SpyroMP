@@ -161,8 +161,17 @@ Default keyboard controls (changeable in `spyro.toml`):
 | Select | `Backspace` |
 | Microphone on/off (online) | `V` |
 
-`spyro.example.toml` also binds left `Shift` to Square, the left mouse button to
-Circle and the right mouse button to Triangle.
+With `spyro.example.toml` copied to `spyro.toml`, these work too:
+
+| PlayStation | Extra keys |
+| --- | --- |
+| Square (charge) | left `Shift` |
+| Circle (flame) | left mouse button |
+| Triangle | right mouse button |
+
+In `[input.keyboard]` each button takes up to 4 names. The mouse buttons are
+`mouse_left`, `mouse_middle`, `mouse_right`, `mouse_x1` and `mouse_x2`; the
+microphone key can't be one of them.
 
 A connected gamepad works without any setup. The backquote key `` ` `` (or
 L3+R3) toggles a diagnostics overlay.
@@ -216,8 +225,8 @@ git-ignored): press Enter to reuse it.
 - `TestHost.bat` and `TestClient.bat` test multiplayer on one PC: start both,
   and the client joins `127.0.0.1`. They play as `TestHost` and `TestClient`.
 
-Each run writes its full output (a crash too, on a `native: crash:` line) to `logs\<script>_<date>_<time>.log`
-(git-ignored).
+Each run writes its full output to `logs\<script>_<date>_<time>.log`
+(git-ignored). If the game crashes, the log ends with a `native: crash:` line.
 
 - `Package.bat` puts the built `spyro.exe`, the disc image in `disc/`,
   `StartHost.bat`, `StartClient.bat` and a short guide for players
@@ -457,23 +466,47 @@ level = 63
   player's own.
 - Only the USA release of the disc is supported.
 
-### Not yet tested
+## Test status
 
-- Bosses fought by hand by two people. Toasty, Metalhead and Gnasty Gnorc were
-  fought from start to defeat by simulated players (`SPYROMP_TEST_FIGHT`,
-  `src/native/game/mp/fight_test.c`), and Jacques and Blowhard through their
-  phases; Doctor Shemp was not fought to the end. The player running the boss
-  dying during the fight was tested on Toasty and Metalhead.
-- Play over a real internet connection. The tests ran on one computer, with
-  a simulated network of up to 150 ms each way (give or take 60 ms) and 15%
-  of the packets lost: flight levels, deaths, the pause menu, bosses, egg
-  thieves and joining late all held. To try it yourself, set
-  `SPYROMP_NET_SIM=delay:jitter:loss` (for example `100:40:5`) before
-  starting the game: every packet it sends then leaves DELAY ms late, give
-  or take JITTER ms, and LOSS percent of them are dropped.
-- Voice chat between two real microphones: it was tested with a recorded voice
-  in place of the microphone, on one computer and over the simulated network.
-- Blowhard's phase after a respawn.
+The online tests ran on one PC, with two copies of the game and, for many of
+them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
+15% of the packets lost.
+
+| What | Status |
+| --- | --- |
+| Toasty | fought from start to defeat by a simulated player, as host and as client; the player running him dying, and joining during the fight and after it, tested too |
+| Metalhead | the same, except joining during the fight |
+| Gnasty Gnorc | the thieves, the chase, the defeat and the ending tested, fought by the host and by the client |
+| Jacques, Blowhard | tested through their phases; Blowhard's phase after a respawn is not tested |
+| Doctor Shemp | not fought to the end |
+| Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
+| Voice chat | tested with a recorded voice; not with two real microphones |
+| Mouse buttons as controls | the settings are accepted; the clicks are not tested |
+| Boss fights played by hand by two people | not tested |
+| A whole game over a real internet connection | not tested |
+
+### Test commands
+
+These environment variables drive the game for tests. Set them in PowerShell
+before starting it; they last until that window is closed, or until
+`Remove-Item Env:NAME`.
+
+| Variable | Effect |
+| --- | --- |
+| `SPYROMP_NET_SIM=delay:jitter:loss` | every packet this game sends leaves DELAY ms late, give or take JITTER ms, and LOSS percent are dropped |
+| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
+
+For example, a host that beats Toasty on its own, over a slow network:
+
+```powershell
+$env:SPYROMP_NET_SIM = "100:40:5"
+$env:SPYROMP_TEST_FIGHT = "600:1:90"
+.\build\win64\spyro.exe --host --name TestHost --deterministic --set debug.start.level=14
+```
+
+`--deterministic` ignores the keyboard and the gamepad. Add `--headless` to
+hide the window, and `--frames 3000` to end the run by itself. The fight's
+progress is logged on `mp: fight:` lines.
 
 ## Credits
 
