@@ -161,6 +161,9 @@ Default keyboard controls (changeable in `spyro.toml`):
 | Select | `Backspace` |
 | Microphone on/off (online) | `V` |
 
+`spyro.example.toml` also binds left `Shift` to Square, the left mouse button to
+Circle and the right mouse button to Triangle.
+
 A connected gamepad works without any setup. The backquote key `` ` `` (or
 L3+R3) toggles a diagnostics overlay.
 
@@ -213,7 +216,7 @@ git-ignored): press Enter to reuse it.
 - `TestHost.bat` and `TestClient.bat` test multiplayer on one PC: start both,
   and the client joins `127.0.0.1`. They play as `TestHost` and `TestClient`.
 
-Each run writes its full output to `logs\<script>_<date>_<time>.log`
+Each run writes its full output (a crash too, on a `native: crash:` line) to `logs\<script>_<date>_<time>.log`
 (git-ignored).
 
 - `Package.bat` puts the built `spyro.exe`, the disc image in `disc/`,
@@ -289,8 +292,10 @@ keeps their own camera and controls.
 
 **Joining late.** A player who joins, arrives in a level later than the
 others, or respawns, finds the actors the group defeated in this visit of
-the level gone (after a few seconds), and a boss at the point the group
-reached. A defeated enemy whose gems nobody has picked up yet leaves them
+the level gone (after a few seconds, the pods Metalhead draws his power from
+included), and a boss at the point the group reached, or gone if it was
+defeated. If the player whose game runs the boss dies, another player's game
+goes on with the fight from there. A defeated enemy whose gems nobody has picked up yet leaves them
 in every game, so anyone can pick them up; they then count for the group
 and go from the other games.
 
@@ -454,8 +459,11 @@ level = 63
 
 ### Not yet tested
 
-- Gnasty Gnorc's chase and defeat, and complete fights against Toasty and
-  Metalhead (Jacques and Blowhard were tested through their phases).
+- Bosses fought by hand by two people. Toasty, Metalhead and Gnasty Gnorc were
+  fought from start to defeat by simulated players (`SPYROMP_TEST_FIGHT`,
+  `src/native/game/mp/fight_test.c`), and Jacques and Blowhard through their
+  phases; Doctor Shemp was not fought to the end. The player running the boss
+  dying during the fight was tested on Toasty and Metalhead.
 - Play over a real internet connection. The tests ran on one computer, with
   a simulated network of up to 150 ms each way (give or take 60 ms) and 15%
   of the packets lost: flight levels, deaths, the pause menu, bosses, egg
@@ -465,8 +473,7 @@ level = 63
   or take JITTER ms, and LOSS percent of them are dropped.
 - Voice chat between two real microphones: it was tested with a recorded voice
   in place of the microphone, on one computer and over the simulated network.
-- The player running a boss dying during the fight, and Blowhard's phase
-  after a respawn.
+- Blowhard's phase after a respawn.
 
 ## Credits
 

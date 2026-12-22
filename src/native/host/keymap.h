@@ -1,9 +1,9 @@
-/* src/native/host/keymap.h — keyboard key names for input.keyboard.* and the
- * keys pad 1's buttons default to (keymap.c).
+/* src/native/host/keymap.h — key and mouse button names for
+ * input.keyboard.* and the keys pad 1's buttons default to (keymap.c).
  *
  * SDL-free, so config.c and the host unit tests can use it: the KEY_ values
  * are USB HID usage ids, which SDL_Scancode takes over unchanged (main.c
- * checks a few). */
+ * checks a few). The mouse buttons take ids no scancode uses. */
 
 #ifndef OPEN_SPYRO_NATIVE_KEYMAP_H
 #define OPEN_SPYRO_NATIVE_KEYMAP_H
@@ -60,6 +60,11 @@ enum {
   KEY_RSHIFT,
   KEY_RALT,
   KEY_RGUI,
+  KEY_MOUSE_LEFT, /* the mouse buttons, in SDL's order (SDL_BUTTON_LEFT = 1) */
+  KEY_MOUSE_MIDDLE,
+  KEY_MOUSE_RIGHT,
+  KEY_MOUSE_X1,
+  KEY_MOUSE_X2,
 };
 #define KEY_LETTER(c) (KEY_A + ((c) - 'a'))
 
@@ -86,12 +91,15 @@ enum {
       {KEY_LETTER('a'), KEY_LEFT},  /* left */                                 \
   }
 
-/* The key named NAME ("k", "space", "f1", "kp_4", "lshift"; any case), or
-   0 if there is none. */
+/* The key named NAME ("k", "space", "f1", "kp_4", "lshift", "mouse_left"; any
+   case), or 0 if there is none. */
 int keymap_key(const char *name, int len);
 
 /* Whether KEY is taken by the host (Escape quits, F4 fullscreen, F6 the VRAM
    view, ` the overlay, = the resolution scale), so no button can have it. */
 int keymap_reserved(int key);
+
+/* Whether KEY is a mouse button (KEY_MOUSE_*), not a key. */
+int keymap_mouse(int key);
 
 #endif

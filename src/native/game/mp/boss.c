@@ -23,6 +23,7 @@
  * boss judges it: it takes the boss over for a while (mp_claim), and the
  * others do not apply that hit themselves. */
 
+#include "actor_modes.h"
 #include "actor_type.h"
 #include "funcs.h"
 #include "gamestate.h"
@@ -76,8 +77,8 @@ static const BossDesc s_bosses[] = {
 };
 #define MP_N_BOSSES ((int)(sizeof(s_bosses) / sizeof(s_bosses[0])))
 
-/* The blob: type, mode, subMode, a spare word, the state block, each path's
-   head (cur .. dir), the level words. */
+/* The blob: type, mode, subMode, how far it shows and runs, two spare bytes,
+   the state block, each path's head (cur .. dir), the level words. */
 #define MP_PATH_HEAD 7
 
 static int s_level = -1;
@@ -86,6 +87,9 @@ static unsigned char s_seen[256];
 static unsigned char s_mode[256];
 static unsigned char s_left[256]; /* the mode before s_mode */
 static int s_change_at[256];
+static int s_got_at[256]; /* when another game last sent its state */
+static unsigned char s_in_step[256]; /* ... and it was taken */
+static int s_reloaded;    /* the level was loaded (again) since */
 
 static const BossDesc *FindBoss(int type) {
   int k;
@@ -101,6 +105,25 @@ static const BossDesc *FindBoss(int type) {
 /* Used by actors.c: a boss's hits are judged by the hitter's game. */
 int MpIsBoss(const Actor *a) {
   return FindBoss(a->type) != 0;
+}
+
+/* Hook: the level's actors were just loaded, on arrival or after a death: the
+   boss is as the level starts, and that is not a change of its mode. */
+void MpBossReloaded(void) {
+  s_reloaded = 1;
+}
+
+/* Used by actors.c: this game's boss IDX is in the mode its runner has it in,
+   so its animation can be taken. Out of step, this game's own code would blend
+   it with one of another model (Toasty has three), which reads past them. */
+int MpBossInStep(int idx) {
+  return s_in_step[idx];
+}
+
+/* Used by kills.c: another game is still running boss IDX. */
+#define MP_BOSS_RUNNING 120 /* frames without a state */
+int MpBossRunsElsewhere(int idx) {
+  return s_got_at[idx] != 0 && s_clock - s_got_at[idx] < MP_BOSS_RUNNING;
 }
 
 /* actors.c: this game's dragon hit actor IDX, a boss. */
@@ -146,7 +169,10 @@ static int Build(const BossDesc *d, const Actor *a, int idx,
   out[1] = (unsigned char)(a->type >> 8);
   out[2] = a->mode;
   out[3] = a->subMode;
-  __builtin_memset(out + 4, 0, 4);
+  /* Toasty's partner is hidden until the hand-off shows it. */
+  out[4] = a->cullRadius;
+  out[5] = a->updateDist;
+  out[6] = out[7] = 0;
   __builtin_memcpy(out + o, st, (unsigned)d->len);
   o += d->len;
   for (k = 0; k < NumPaths(d); k++) {
@@ -175,6 +201,7 @@ static void Apply(const BossDesc *d, Actor *a, int idx,
   unsigned char *local[6];
   int o = 8, k, n = NumPaths(d);
 
+  s_in_step[idx] = 0;
   if (in[2] != a->mode && in[2] == s_left[idx] &&
       s_clock - s_change_at[idx] < MP_BOSS_AHEAD) {
     return; /* from before a change this game just made */
@@ -217,7 +244,13 @@ static void Apply(const BossDesc *d, Actor *a, int idx,
   }
   a->mode = in[2];
   a->subMode = in[3];
+  a->cullRadius = in[4];
+  a->updateDist = in[5];
+  if (a->type == ACTOR_TYPE_ALARM_POST_GUARD && a->mode == APGUARD_HANDED_OFF) {
+    a->collision = 0; /* as his hand-off leaves him */
+  }
   s_mode[idx] = in[2];
+  s_in_step[idx] = 1;
 }
 
 /* Spyro's block as the actors read it (SpyroObj), up to its camera path. */
@@ -230,6 +263,11 @@ static int s_swapped;
 static int s_seen_pos[3];
 static unsigned char s_spy_saved[MP_SPY_BYTES];
 static int s_cinematic_saved; /* g_nCinematicActive before the boss ran */
+/* Gnasty's defeat hides the dragon that beat him and puts a stand-in there:
+   that of the player who did, not the local one. What he sees as hidden
+   stays set for him, or he would make a stand-in every frame. */
+static int s_hidden_saved; /* g_nSpyroDrawSuppressed before the boss ran */
+static int s_hidden_seen;  /* and as he left it */
 
 /* Hook: the boss levels' actor loops, before each actor and after the last
    (and actors.c before its own work). Puts the local dragon back. */
@@ -242,6 +280,8 @@ void MpBossEnd(void) {
     return;
   }
   s_swapped = 0;
+  s_hidden_seen = g_nSpyroDrawSuppressed;
+  g_nSpyroDrawSuppressed = s_hidden_saved;
   dx = mine[0] - s_seen_pos[0];
   dy = mine[1] - s_seen_pos[1];
   dz = mine[2] - s_seen_pos[2];
@@ -273,6 +313,11 @@ void MpBossBegin(Actor *a) {
   }
   __builtin_memcpy(s_spy_saved, spy, MP_SPY_BYTES);
   s_cinematic_saved = g_nCinematicActive;
+  s_hidden_saved = g_nSpyroDrawSuppressed;
+  g_nSpyroDrawSuppressed =
+      a->type == ACTOR_TYPE_GNASTY_GNORC && a->mode == GNASTY_DEFEATED
+          ? s_hidden_seen
+          : 0;
   __builtin_memcpy(s_seen_pos, seen, 12);
   __builtin_memcpy(spy, seen, 12);
   spy[MP_SPY_ROT] = ((const unsigned char *)seen)[MP_SPY_ROT];
@@ -285,10 +330,13 @@ void MpBossFrame(void) {
   Actor *a;
   int i, n, idx;
 
-  if (g_nActiveLevelId != s_level) {
+  if (g_nActiveLevelId != s_level || s_reloaded) {
     s_level = g_nActiveLevelId;
+    s_reloaded = 0;
     for (i = 0; i < 256; i++) {
       s_seen[i] = 0;
+      s_got_at[i] = 0;
+      s_in_step[i] = 0;
     }
   }
   s_clock++;
@@ -319,6 +367,7 @@ void MpBossFrame(void) {
     if (idx < 0 || idx >= 256) {
       continue;
     }
+    s_got_at[idx] = s_clock;
     a = &g_pActorListBase[idx];
     d = FindBoss((short)type);
     if (a >= g_pActorPoolDynBase || d == 0 || a->type != type ||

@@ -49,6 +49,7 @@ typedef struct MpActorRec {
 
 int MpIsBoss(const Actor *a);   /* boss.c */
 void MpClaimBoss(int idx);      /* boss.c */
+int MpBossInStep(int idx);      /* boss.c */
 void MpBossFrame(void);         /* boss.c */
 void MpBossEnd(void);           /* boss.c */
 void MpSyncKills(void);         /* kills.c */
@@ -101,7 +102,8 @@ void MpAfterActorsUpdate(void) {
 
       if (a >= g_pActorPoolDynBase || a->mode >= ACTOR_MODE_DORMANT ||
           a->type != r->type ||
-          (a->gridCell < 0 && a->cullRadius == ACTOR_CULL_HIDDEN)) {
+          (a->gridCell < 0 && a->cullRadius == ACTOR_CULL_HIDDEN) ||
+          (MpIsBoss(a) && !MpBossInStep(r->idx))) {
         continue;
       }
       a->posX = r->pos[0];

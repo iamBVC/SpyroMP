@@ -68,6 +68,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "crash.h"
 #include "config.h"
 #include "data_image.h"
 #include "diag.h"
@@ -644,7 +645,10 @@ _Static_assert(KEY_A == SDL_SCANCODE_A && KEY_0 == SDL_SCANCODE_0 &&
                    KEY_KP_DIVIDE == SDL_SCANCODE_KP_DIVIDE &&
                    KEY_KP_PERIOD == SDL_SCANCODE_KP_PERIOD &&
                    KEY_LCTRL == SDL_SCANCODE_LCTRL &&
-                   KEY_RGUI == SDL_SCANCODE_RGUI,
+                   KEY_RGUI == SDL_SCANCODE_RGUI &&
+                   KEY_MOUSE_X2 < SDL_SCANCODE_MODE &&
+                   KEY_MOUSE_RIGHT - KEY_MOUSE_LEFT + 1 == SDL_BUTTON_RIGHT &&
+                   KEY_MOUSE_X2 - KEY_MOUSE_LEFT + 1 == SDL_BUTTON_X2,
                "keymap.h's KEY_ values are SDL scancodes");
 
 /* PsyZ's gamepad buttons (sdl3_common.h PadRead_Gamepad), by pad bit. */
@@ -703,19 +707,20 @@ static unsigned gamepad_held(void) {
   return held;
 }
 
-/* The buttons held through cfg.keyboard (input.keyboard.*). */
+/* The buttons held through cfg.keyboard (input.keyboard.*): keys and mouse
+   buttons. */
 static unsigned keyboard_held(void) {
-  const bool *down;
+  const bool *down = SDL_HasKeyboard() ? SDL_GetKeyboardState(NULL) : NULL;
+  SDL_MouseButtonFlags mouse = SDL_GetMouseState(NULL, NULL);
   unsigned held = 0;
-
-  if (!SDL_HasKeyboard()) {
-    return 0;
-  }
-  down = SDL_GetKeyboardState(NULL);
 
   for (int b = 0; b < 16; b++) {
     for (int k = 0; k < KEYMAP_KEYS && cfg.keyboard[b][k] != 0; k++) {
-      if (down[cfg.keyboard[b][k]]) {
+      int key = cfg.keyboard[b][k];
+
+      if (keymap_mouse(key)
+              ? (mouse & SDL_BUTTON_MASK(key - KEY_MOUSE_LEFT + 1)) != 0
+              : down != NULL && down[key]) {
         held |= 1u << b;
       }
     }
@@ -945,6 +950,7 @@ int main(int argc, char **argv) {
 #else
   setvbuf(stdout, NULL, _IOLBF, 0);
 #endif
+  crash_log_init();
   /* The config files first, in order, so the flags below override them. */
   {
     const char *paths[CONFIG_MAX_FILES];

@@ -62,6 +62,7 @@ int MpSyncFlightResults(int prev_gs, int menu_value);
 void MpLifeFrame(void); /* life.c */
 void MpLifeGameplayFrame(void);
 void MpCheckEggs(void); /* actors.c */
+void MpLevelReloaded(void); /* spawned.c */
 /* Spyro's head-look vector (the Spyro block's +0x1A4, SpyroObj.headLook). */
 #define MP_SPY_HEAD_LOOK ((int *)(0x80078a58 + 0x1A4))
 /* SC_TALK's bits: the talker's actor index, the page, then 2 bits per world
@@ -376,6 +377,9 @@ static void ClosePauseMenus(void) {
 void MpSyncPause(void) {
   int gs = g_nGamestate, v;
 
+  if (gs == GS_RESPAWN || gs == GS_GAME_OVER) {
+    MpLevelReloaded(); /* once back in play */
+  }
   MpLifeFrame();
   if (s_prev_gs == GS_GAMEPLAY && gs == GS_PAUSE_MENU) {
     host_mp_menu_out(1);

@@ -182,6 +182,7 @@ add_executable(spyro
     ${ROOT}/src/native/host/main.c
     ${ROOT}/src/native/host/mp_net.c
     ${ROOT}/src/native/host/firewall.c
+    ${ROOT}/src/native/host/crash.c
     ${ROOT}/src/native/host/voice.c
     ${ROOT}/src/native/host/config.c
     ${ROOT}/src/native/host/diag.cpp
@@ -204,6 +205,8 @@ add_executable(spyro
 target_include_directories(spyro PRIVATE
     ${CMAKE_BINARY_DIR} ${WASM2C_RT} ${ROOT}/src/native/host ${TOMLC17})
 target_compile_options(spyro PRIVATE ${NATIVE_OPT})
+# A trap in the game's code is logged, then ends the program (crash.c).
+target_compile_definitions(spyro PRIVATE WASM_RT_TRAP_HANDLER=native_trap)
 set_source_files_properties(${CMAKE_BINARY_DIR}/spyro_w.c PROPERTIES
     COMPILE_OPTIONS "${NATIVE_NOWARN}")
 set_source_files_properties(${ROOT}/src/native/host/imports.c PROPERTIES

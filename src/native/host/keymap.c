@@ -51,6 +51,11 @@ static const struct {
     {"rshift", KEY_RSHIFT},
     {"ralt", KEY_RALT},
     {"rgui", KEY_RGUI},
+    {"mouse_left", KEY_MOUSE_LEFT},
+    {"mouse_middle", KEY_MOUSE_MIDDLE},
+    {"mouse_right", KEY_MOUSE_RIGHT},
+    {"mouse_x1", KEY_MOUSE_X1},
+    {"mouse_x2", KEY_MOUSE_X2},
 };
 
 /* "1".."9" or "0" from KEY_1 (or KEY_KP_1): the number row's order. */
@@ -94,4 +99,8 @@ int keymap_key(const char *name, int len) {
 int keymap_reserved(int key) {
   return key == KEY_ESCAPE || key == KEY_F1 + 3 || key == KEY_F1 + 5 ||
          key == KEY_GRAVE || key == KEY_EQUALS;
+}
+
+int keymap_mouse(int key) {
+  return key >= KEY_MOUSE_LEFT && key <= KEY_MOUSE_X2;
 }

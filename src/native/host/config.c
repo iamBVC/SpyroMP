@@ -442,7 +442,11 @@ static int store_setting(NativeSettings *s, const struct setting *t,
       size_t len = strcspn(p, ", \t");
       int key = keymap_key(p, (int)len);
 
-      if (key == 0 || keymap_reserved(key) || n == KEYMAP_KEYS) {
+      /* The microphone key is read from key events, so it can't be a mouse
+         button. */
+      if (key == 0 || keymap_reserved(key) || n == KEYMAP_KEYS ||
+          (keymap_mouse(key) &&
+           t->offset == offsetof(NativeSettings, voice_key))) {
         return 0;
       }
       keys[n++] = (unsigned char)key;

@@ -74,7 +74,7 @@ typedef int mp_socket;
 #include "native_host.h"
 #include "voice.h"
 
-#define MP_VERSION 10
+#define MP_VERSION 11
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -134,6 +134,7 @@ typedef int mp_socket;
 
 #define GS_GAMEPLAY 0
 #define GS_LEVEL_LOAD 1
+#define GS_RESPAWN 4
 #define GS_GAME_OVER 5
 #define GS_TITLE 13
 
@@ -269,6 +270,11 @@ static struct {
 } boss_in[MP_BOSS_SLOTS];
 static uint64_t claim_until[256];
 static unsigned char is_boss[256]; /* boss.c sends its state each frame */
+/* When each player's level was last loaded, as this game sees it: at once
+   after a respawn a game has the boss as the level starts, and would undo the
+   fight if it ran it. It first takes the state the others kept. */
+#define MP_BOSS_SETTLE_MS 1500
+static uint64_t loaded_ms[MP_MAX_PLAYERS]; /* 0: not in play here yet */
 
 /* The level's live kill bitmap (g_anLiveKillBitmap: the loaded actors
    defeated in this visit) of each player, sent every MP_KILLS_EVERY VSyncs
@@ -1149,9 +1155,49 @@ static void add_event(int kind, int idx, uint32_t bits);
 
 /* Who runs each actor: the player in this level nearest to it, kept while
    another is not clearly nearer, so it does not flip back and forth. */
+static int is_reloading(int gs) {
+  return gs == GS_RESPAWN || gs == GS_GAME_OVER || gs == GS_LEVEL_LOAD ||
+         gs == GS_TITLE;
+}
+
+/* Each frame, in any gamestate. */
+static void loaded_frame(void) {
+  int level = read_int(ADDR_LEVEL);
+
+  for (int p = 0; p < MP_MAX_PLAYERS; p++) {
+    const Player *pl = &players[p];
+
+    if (!pl->used || !pl->have_state || pl->level != level ||
+        is_reloading(pl->gamestate)) {
+      loaded_ms[p] = 0;
+    } else if (loaded_ms[p] == 0 && pl->gamestate == GS_GAMEPLAY) {
+      loaded_ms[p] = now_ms();
+    }
+  }
+}
+
+/* Whether this game may run a boss: not just after loading the level, when
+   someone else there knows how far the fight is. */
+static int may_run_boss(void) {
+  int level = read_int(ADDR_LEVEL);
+
+  if (loaded_ms[my_id] != 0 && now_ms() - loaded_ms[my_id] > MP_BOSS_SETTLE_MS) {
+    return 1;
+  }
+  for (int p = 0; p < MP_MAX_PLAYERS; p++) {
+    if (p != my_id && players[p].used && players[p].level == level &&
+        now_ms() - players[p].last_ms <= MP_STALE_MS && loaded_ms[p] != 0 &&
+        now_ms() - loaded_ms[p] > MP_BOSS_SETTLE_MS) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void update_owners(int n) {
   double px[MP_MAX_PLAYERS], py[MP_MAX_PLAYERS], pz[MP_MAX_PLAYERS];
   int ids[MP_MAX_PLAYERS], np = 0, level = read_int(ADDR_LEVEL);
+  int settled[MP_MAX_PLAYERS], n_settled = 0;
 
   for (int p = 0; p < MP_MAX_PLAYERS; p++) {
     const Player *pl = &players[p];
@@ -1166,6 +1212,8 @@ static void update_owners(int n) {
     px[np] = pos[0];
     py[np] = pos[1];
     pz[np] = pos[2];
+    settled[np] = loaded_ms[p] != 0 && now_ms() - loaded_ms[p] > MP_BOSS_SETTLE_MS;
+    n_settled += settled[np];
     ids[np++] = p;
   }
   for (int i = 0; i < n; i++) {
@@ -1200,6 +1248,9 @@ static void update_owners(int n) {
       double dx = px[k] - ax, dy = py[k] - ay, dz = pz[k] - az;
       double d = dx * dx + dy * dy + dz * dz;
 
+      if (is_boss[i] && n_settled > 0 && !settled[k]) {
+        continue; /* just loaded the level: the others know the fight */
+      }
       if (best < 0 || d < best_d) {
         best = ids[k];
         best_d = d;
@@ -1378,7 +1429,7 @@ static void add_event(int kind, int idx, uint32_t bits) {
 /* Each frame in gameplay: owners, then this game's actors and events out. */
 static void actors_frame(int gs) {
   unsigned char buf[MP_PACKET_MAX];
-  int level = read_int(ADDR_LEVEL), n, o, count;
+  int level = read_int(ADDR_LEVEL), n, o, count, may_run;
   int16_t lv = (int16_t)level;
   uint64_t now = now_ms();
 
@@ -1410,11 +1461,13 @@ static void actors_frame(int gs) {
     }
     send_all(buf, o);
   }
+  loaded_frame();
   if (gs != GS_GAMEPLAY) {
     return;
   }
   n = actor_count();
   update_owners(n);
+  may_run = may_run_boss();
 
   /* The actors this game runs that changed (or not resent for a while). */
   if (frame_count % MP_SEND_EVERY != 0) {
@@ -1434,7 +1487,7 @@ static void actors_frame(int gs) {
     if (i == n) {
       break;
     }
-    if (owner[i] != my_id) {
+    if (owner[i] != my_id || (is_boss[i] && !may_run)) {
       continue;
     }
     build_actor_rec(i, r);
@@ -1500,7 +1553,8 @@ int mp_hits_in(int *dst, int max) {
 }
 
 void mp_claim(int idx) {
-  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS) {
+  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
+      !may_run_boss()) {
     return;
   }
   claim_until[idx] = now_ms() + MP_CLAIM_MS;
@@ -1522,7 +1576,7 @@ void mp_boss_out(int idx, const void *data, int len) {
   }
   if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
       owner[idx] != my_id || len <= 0 || len > MP_BOSS_MAX ||
-      lv != actor_level) {
+      lv != actor_level || !may_run_boss()) {
     return;
   }
   o = put_header(buf, PK_BOSS);
@@ -2528,6 +2582,26 @@ void mp_frame(void) {
           memcpy(psx(ADDR_SPYRO_BLOCK), to, 12);
           break;
         }
+      }
+    }
+    {
+      /* SPYROMP_TEST_FIGHT=frame:role:period (fight_test.c) */
+      static int f_init, f_at, f_role, f_period;
+      int f = native_frames_run();
+
+      if (!f_init) {
+        const char *v = getenv("SPYROMP_TEST_FIGHT");
+
+        f_init = 1;
+        if (v == NULL ||
+            sscanf(v, "%d:%d:%d", &f_at, &f_role, &f_period) != 3 ||
+            f_period <= 0) {
+          f_at = 0;
+        }
+      }
+      if (f_at > 0 && f >= f_at) {
+        w2c_spyro_native_mp_test_fight(native_instance(), (u32)f_role,
+                                       (u32)(f % f_period == 0), (u32)f);
       }
     }
     {

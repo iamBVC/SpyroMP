@@ -17,6 +17,8 @@
 #include "funcs.h"
 #include "gamestate.h"
 #include "globals.h"
+#include "actor_states.h"
+#include "level_actor_states.h"
 #include "level_id.h"
 
 #define MP_HOST(name) __attribute__((import_module("host"), import_name(name)))
@@ -25,7 +27,8 @@ MP_HOST("mp_active") int host_mp_active(void);
 MP_HOST("mp_kills_union") int host_mp_kills_union(unsigned int *out);
 int printf(const char *fmt, ...);
 
-int MpIsBoss(const Actor *a); /* boss.c: their defeat is the boss sync's */
+int MpIsBoss(const Actor *a);     /* boss.c: their defeat is the boss sync's, */
+int MpBossRunsElsewhere(int idx); /* while another game still runs them */
 
 #define MP_KILL_WAIT (5 * 60) /* frames another player's defeat waits */
 #define MP_KILL_CHECK 15      /* frames between looks */
@@ -48,6 +51,51 @@ static int DropGems(Actor *a, int idx) {
   return SpawnActorDeathDrop(a, DROP_HOP, 0, 0) != 0;
 }
 
+/* Metalhead's pods are his health, but the game does not count them among
+   the defeated actors: a broken one is added here, so it goes from the games
+   that were too far to see it break, or that load the level again. */
+static void NotePods(void) {
+  static unsigned char standing[256];
+  Actor *a;
+  int i;
+
+  if (g_nActiveLevelId != LEVEL_METALHEAD) {
+    return;
+  }
+  for (i = 0, a = g_pActorListBase; i < 256 && a < g_pActorPoolDynBase &&
+                                    a->mode != ACTOR_MODE_END;
+       i++, a++) {
+    if (a->type != ACTOR_TYPE_PLATFORM_POD) {
+      standing[i] = 0;
+    } else if (a->mode < ACTOR_MODE_DORMANT) {
+      standing[i] = 1;
+      g_anLiveKillBitmap[i >> 5] &= ~(1 << (i & 31)); /* loaded again */
+    } else if (standing[i]) {
+      standing[i] = 0;
+      MarkActorLiveKill(a);
+    }
+  }
+}
+
+/* A pod goes with the platforms it raised, as when it breaks. */
+static void RemovePod(Actor *a) {
+  PlatformPodState *st = a->state;
+  int k;
+
+  if (st == 0) {
+    return;
+  }
+  if (st->init != 0 && st->counter != 0) {
+    (*st->counter)--;
+  }
+  for (k = 0; k < 4; k++) {
+    if (st->kids[k] != 0) {
+      DespawnActorRecord(st->kids[k]);
+      st->kids[k] = 0;
+    }
+  }
+}
+
 static int IsFlightLevel(int level) {
   return level % 10 == 5 && level >= 10 && level < 70;
 }
@@ -65,6 +113,7 @@ void MpSyncKills(void) {
     }
   }
   s_clock++;
+  NotePods();
   /* Flight levels share their targets their own way (flight.c). */
   if (!host_mp_active() || IsFlightLevel(g_nActiveLevelId) ||
       s_clock % MP_KILL_CHECK != 0) {
@@ -93,9 +142,15 @@ void MpSyncKills(void) {
     if (s_clock - s_since[i] < MP_KILL_WAIT) {
       continue;
     }
+    if (MpIsBoss(a) && MpBossRunsElsewhere(i)) {
+      continue; /* its end is still playing there: later */
+    }
     s_since[i] = 0;
     MarkActorLiveKill(a);
-    if (a->mode < ACTOR_MODE_DORMANT && !MpIsBoss(a)) {
+    if (a->mode < ACTOR_MODE_DORMANT) {
+      if (a->type == ACTOR_TYPE_PLATFORM_POD) {
+        RemovePod(a);
+      }
       gems += DropGems(a, i);
       DespawnActorRecord(a);
       taken++;

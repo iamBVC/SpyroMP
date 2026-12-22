@@ -27,15 +27,16 @@ speed = 1.0       # turn rate at full deflection, 1 = the L2/R2 rate
 boost = 1.0       # held at full deflection, speed up to this times speed
 boost_time = 0.5  # ... over this many seconds
 
-[input.keyboard] # pad 1's keys: a key name or up to 4 of them, [] for none
+[input.keyboard] # pad 1's keys: a name or up to 4 of them, [] for none
+# Mouse buttons: "mouse_left", "mouse_middle", "mouse_right", "mouse_x1", "mouse_x2"
 up = ["w", "up"]
 left = ["a", "left"]
 down = ["s", "down"]
 right = ["d", "right"]
 cross = ["k", "space"]
-square = "j"
-circle = "l"
-triangle = "i"
+square = ["j", "lshift"]
+circle = ["l", "mouse_left"]
+triangle = ["i", "mouse_right"]
 l1 = "q"
 r1 = "e"
 l2 = "u"

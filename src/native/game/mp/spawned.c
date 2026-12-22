@@ -222,11 +222,41 @@ static void ClearSlot(int k) {
   s_reported[k] = 0;
 }
 
+/* Metalhead's spray, with his pods', can put out more shots than the level's
+   memory has room for (91 actors), and the game does not check: the last ones
+   would write over the others' state, and crash it. Short of room, a new shot
+   takes the place of the oldest. */
+#define MP_SHOT_ROOM 8
+static void MakeRoomForShot(void) {
+  int k, oldest = -1;
+
+  if (g_nActorPoolCapacity - g_nActorPoolLiveCount >= MP_SHOT_ROOM) {
+    return;
+  }
+  for (k = 0; k < MP_SLOTS && SlotActor(k)->mode != ACTOR_MODE_END; k++) {
+    Actor *a = SlotActor(k);
+
+    if (a->mode < ACTOR_MODE_DORMANT && a->type == ACTOR_TYPE_POD_SHOT &&
+        (oldest < 0 || (short)(s_serial[k] - s_serial[oldest]) < 0)) {
+      oldest = k;
+    }
+  }
+  if (oldest >= 0) {
+    DespawnActorRecord(SlotActor(oldest));
+  }
+}
+
 /* The level's spawn hook, wrapped: notes the parent and root of each new
    actor. */
 static Actor *MpSpawnActor(int type, Actor *parent) {
-  Actor *a = s_spawn(type, parent);
-  int k = Slot(a), root = -1, pk = Slot(parent);
+  Actor *a;
+  int k, root = -1, pk = Slot(parent);
+
+  if (type == ACTOR_TYPE_POD_SHOT) {
+    MakeRoomForShot();
+  }
+  a = s_spawn(type, parent);
+  k = Slot(a);
 
   if (k >= 0) {
     if (parent != 0 && parent >= g_pActorListBase &&
@@ -247,13 +277,22 @@ static Actor *MpSpawnActor(int type, Actor *parent) {
   return a;
 }
 
+void MpBossReloaded(void); /* boss.c */
+
+/* The level's actors are loaded again: on arrival, or after a death
+   (scenes.c, as a respawn does not set the level's hooks again). */
+void MpLevelReloaded(void) {
+  s_level = -1; /* the pool is new */
+  MpBossReloaded();
+}
+
 /* Hook: the end of ApplyPerLevelGlobalsTable (the level's hooks are set). */
 void MpWrapLevelSpawn(void) {
   if (g_pfnLevelSpawnActor != MpSpawnActor) {
     s_spawn = g_pfnLevelSpawnActor;
     g_pfnLevelSpawnActor = MpSpawnActor;
   }
-  s_level = -1; /* the pool is new */
+  MpLevelReloaded();
 }
 
 static const Kind *KindOfType(int type) {

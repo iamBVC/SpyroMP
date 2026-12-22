@@ -75,7 +75,10 @@ static int ChunkKey(int flags, int step) {
 static int Settled(int i) {
   Actor *a = &g_pActorListBase[i];
 
+  /* Not a boss, nor Metalhead's pods, which open and close by themselves (an
+     open one owns the platforms it raised). */
   return a->mode < ACTOR_MODE_DORMANT && !MpIsBoss(a) &&
+         a->type != ACTOR_TYPE_PLATFORM_POD &&
          (a->killGroup & ACTOR_KILL_GROUP_MASK) == ACTOR_KILL_GROUP_MASK &&
          a->posX == s_apos[i][0] && a->posY == s_apos[i][1] &&
          a->posZ == s_apos[i][2];
