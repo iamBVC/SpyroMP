@@ -17,5 +17,5 @@ if not exist logs mkdir logs
 for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set STAMP=%%t
 set LOG=logs\testhost_%STAMP%.log
 echo Local test: hosting as TestHost. Log: %LOG%
-"%EXE%" --host --name TestHost > "%LOG%" 2>&1
+"%EXE%" --host --name TestHost --set debug.start.level=10 > "%LOG%" 2>&1
 echo The game has closed (exit code %ERRORLEVEL%). Log saved in %LOG%

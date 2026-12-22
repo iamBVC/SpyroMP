@@ -23,6 +23,7 @@ mode**: several players go through the story together, each on their own PC.
 - [Online co-op](#online-co-op)
 - [Configuration](#configuration)
 - [Command-line options](#command-line-options)
+  - [Starting in a level](#starting-in-a-level)
 - [Repository layout](#repository-layout)
 - [How it works](#how-it-works)
 - [Known limitations](#known-limitations)
@@ -332,7 +333,7 @@ key. The main sections:
 | `[input.keyboard]` | the keys for each pad button |
 | `[video]` | resolution scale, aspect ratio, HUD placement |
 | `[multiplayer]` | `mode` (`off`, `host`, `join`), `address`, `port`, `name`, and the voice chat (`voice`, `voice_key`, `voice_volume`, `voice_mic`, `voice_mic_gain`, `voice_comp_threshold`, `voice_comp_ratio`) |
-| `[debug]`, `[debug.start]` | frame limiter, logging, overlay, booting straight into a level |
+| `[debug]`, `[debug.start]` | frame limiter, logging, overlay, booting straight into a level ([IDs](#starting-in-a-level)) |
 
 Any key can also be set from the command line with
 `--set KEY=VALUE`, for example `--set video.aspect=21:9`.
@@ -357,6 +358,45 @@ Testing and automation options: `--headless`, `--frames N`, `--screenshot`,
 `--capture`, `--shot N`, `--press N:BUTTONS[:HOLD]`, `--warp N:LEVEL`,
 `--deterministic`, `--ram-dump`, `--wav`. Their full description is at the top
 of `src/native/host/main.c`.
+
+### Starting in a level
+
+To test a level, set `debug.start.level` to its ID: the game skips the logo,
+title and intro, and starts a new game there.
+
+```powershell
+.\build\win64\spyro.exe --set debug.start.level=21
+```
+
+| World | Home | Level 1 | Level 2 | Level 3 | Boss | Flight |
+| --- | --- | --- | --- | --- | --- | --- |
+| Artisans | `10` Artisans | `11` Stone Hill | `12` Dark Hollow | `13` Town Square | `14` Toasty | `15` Sunny Flight |
+| Peace Keepers | `20` Peace Keepers | `21` Dry Canyon | `22` Cliff Town | `23` Ice Cavern | `24` Doctor Shemp | `25` Night Flight |
+| Magic Crafters | `30` Magic Crafters | `31` Alpine Ridge | `32` High Caves | `33` Wizard Peak | `34` Blowhard | `35` Crystal Flight |
+| Beast Makers | `40` Beast Makers | `41` Terrace Village | `42` Misty Bog | `43` Tree Tops | `44` Metalhead | `45` Wild Flight |
+| Dream Weavers | `50` Dream Weavers | `51` Dark Passage | `52` Lofty Castle | `53` Haunted Towers | `54` Jacques | `55` Icy Flight |
+
+Gnasty's World is laid out differently: `60` Gnorc Gnexus (home), `61` Gnorc
+Cove, `62` Twilight Harbor, `63` Gnasty Gnorc (boss), `64` Gnasty's Loot.
+
+To test a level online, only the host sets it; a player who joins is taken to
+the host's level:
+
+```powershell
+.\build\win64\spyro.exe --host --name TestHost --set debug.start.level=63
+```
+
+```powershell
+.\build\win64\spyro.exe --join 127.0.0.1 --name TestClient
+```
+
+The same setting can go in `spyro.toml`, where it applies to every start,
+`TestHost.bat` included, until it is removed (or set to 0, the title screen):
+
+```toml
+[debug.start]
+level = 63
+```
 
 ## Repository layout
 
