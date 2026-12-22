@@ -1,8 +1,8 @@
 /* src/native/game/mp/fight_test.c — test hook: a player that fights a boss.
  *
  * SPYROMP_TEST_FIGHT=frame:role:period (src/native/host/mp_net.c) calls
- * native_mp_test_fight each VSync from FRAME on, in Toasty's, Metalhead's and
- * Gnasty Gnorc's levels. It holds the dragon where the fight needs it and
+ * native_mp_test_fight each VSync from FRAME on, in Toasty's, Doctor Shemp's,
+ * Metalhead's and Gnasty Gnorc's levels. It holds the dragon where the fight needs it and
  * raises the hit bits its flame or charge would, every PERIOD VSyncs; the
  * game's own rules then decide whether the hit counts. ROLE 1 fights, 2 only
  * stays where it is, 3 stays near the boss without hitting it. */
@@ -24,9 +24,10 @@ int MpIsBoss(const Actor *a); /* boss.c */
 int printf(const char *fmt, ...);
 
 /* Words and boxes of the bosses' state blocks (level_update_actors.h
-   GuardState, level_actor_states.h MetalheadState, Level33's GnastyState). */
+   GuardState and ShempState, level_actor_states.h MetalheadState, Level33's GnastyState). */
 #define ST_INT(a, off) (*(int *)((char *)(a)->state + (off)))
 #define GUARD_STAGE 0x10
+#define SHEMP_PHASE 0x1C
 #define METALHEAD_PHASE 0x00
 #define GNASTY_PHASE 0x5C
 #define GNASTY_DOOR_BOX 0x88
@@ -162,6 +163,61 @@ static void FightToasty(int role, int hit) {
   }
 }
 
+/* In front of him, staying there while he attacks, and behind him for each
+   hit. */
+#define SHEMP_BEHIND_FRAMES 8
+static void FightShemp(int role, int hit) {
+  static int behind;
+  Actor *b = Find(ACTOR_TYPE_DOCTOR_SHEMP, -1);
+  int ang, d, p[3], h;
+
+  if (b == 0) {
+    return;
+  }
+  if (role == 1 && hit && b->mode < SHEMP_STUNNED) {
+    behind = SHEMP_BEHIND_FRAMES;
+  }
+  if (behind == 0 && b->mode != SHEMP_IDLE && b->mode != SHEMP_RETREAT &&
+      ApproxDist2D(&b->posX, g_anSpyroWorldPos) < 0x1400) {
+    return;
+  }
+  ang = b->rotZ + (behind > 0 ? 0x80 : role == 1 ? 0 : 0x20);
+  d = behind > 0 ? 0x500 : 0x900;
+  p[0] = b->posX + ((g_anCosineLut[ang & 0xFF] * (d >> 4)) >> 8);
+  p[1] = b->posY + ((g_anSineLut[ang & 0xFF] * (d >> 4)) >> 8);
+  p[2] = b->posZ + 0x400;
+  h = FindGroundHeightBelow(p, 0x1000);
+  g_anSpyroWorldPos[0] = p[0];
+  g_anSpyroWorldPos[1] = p[1];
+  g_anSpyroWorldPos[2] =
+      h != 0 && h > b->posZ - 0x800 ? h + 0x180 : b->posZ + 0x100;
+  Face(b);
+  if (behind > 0 && --behind == SHEMP_BEHIND_FRAMES / 2 &&
+      b->mode < SHEMP_STUNNED) {
+    Hit(b, ACTOR_HIT_FLAME);
+  }
+}
+
+/* Where the gems on the ground are, and the ones the boss still holds. */
+static void LogGems(void) {
+  Actor *a;
+
+  for (a = g_pActorListBase; a < g_pActorPoolDynBase && a->mode != ACTOR_MODE_END;
+       a++) {
+    if (a->type == ACTOR_TYPE_GEM_HOLDER) {
+      printf(" | holder %d mode %d at %d %d %d", (int)(a - g_pActorListBase),
+             a->mode, a->posX, a->posY, a->posZ);
+    }
+  }
+  for (a = g_pActorPoolDynBase; a->mode != ACTOR_MODE_END; a++) {
+    if (a->mode < ACTOR_MODE_DORMANT && a->type >= ACTOR_TYPE_GEM_1 &&
+        a->type <= ACTOR_TYPE_GEM_25) {
+      printf(" | gem of %d at %d %d %d", a->poolIndex, a->posX, a->posY,
+             a->posZ);
+    }
+  }
+}
+
 static void FightMetalhead(int role, int hit) {
   Actor *m = Find(ACTOR_TYPE_METALHEAD, -1), *t;
   int left;
@@ -249,6 +305,8 @@ native_mp_test_fight(int role, int hit, int frame) {
     if (role != 2) {
       if (g_nActiveLevelId == LEVEL_TOASTY) {
         FightToasty(role, hit);
+      } else if (g_nActiveLevelId == LEVEL_DOCTOR_SHEMP) {
+        FightShemp(role, hit);
       } else if (g_nActiveLevelId == LEVEL_METALHEAD) {
         FightMetalhead(role, hit);
       } else if (g_nActiveLevelId == LEVEL_GNASTY_GNORC) {
@@ -293,6 +351,8 @@ native_mp_test_fight(int role, int hit, int frame) {
     if (MpIsBoss(a)) {
       int phase = a->mode >= ACTOR_MODE_DORMANT ? -1
                   : g_nActiveLevelId == LEVEL_TOASTY ? ST_INT(a, GUARD_STAGE)
+                  : g_nActiveLevelId == LEVEL_DOCTOR_SHEMP
+                      ? ST_INT(a, SHEMP_PHASE)
                   : g_nActiveLevelId == LEVEL_METALHEAD
                       ? ST_INT(a, METALHEAD_PHASE)
                       : ST_INT(a, GNASTY_PHASE);
@@ -301,6 +361,10 @@ native_mp_test_fight(int role, int hit, int frame) {
              (int)(a - g_pActorListBase), a->mode, phase, a->cullRadius, a->posX,
              a->posY, a->posZ);
     }
+  }
+  if (g_nActiveLevelId == LEVEL_TOASTY || g_nActiveLevelId == LEVEL_DOCTOR_SHEMP ||
+      g_nActiveLevelId == LEVEL_BLOWHARD) {
+    LogGems();
   }
   printf(" end %d\n", frame);
   return 1;

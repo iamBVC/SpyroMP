@@ -467,10 +467,10 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | What | Status |
 | --- | --- |
 | Toasty | fought from start to defeat by a simulated player, as host and as client; the player running him dying, and joining during the fight and after it, tested too |
+| Doctor Shemp | the same: his three phases and all his attacks |
 | Metalhead | the same, except joining during the fight |
 | Gnasty Gnorc | the thieves, the chase, the defeat and the ending tested, fought by the host and by the client |
 | Jacques, Blowhard | tested through their phases; Blowhard's phase after a respawn is not tested |
-| Doctor Shemp | not fought to the end |
 | Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
 | Voice chat | tested with a recorded voice; not with two real microphones |
 | Mouse buttons as controls | the settings are accepted; the clicks are not tested |
@@ -486,7 +486,7 @@ before starting it; they last until that window is closed, or until
 | Variable | Effect |
 | --- | --- |
 | `SPYROMP_NET_SIM=delay:jitter:loss` | every packet this game sends leaves DELAY ms late, give or take JITTER ms, and LOSS percent are dropped |
-| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
+| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
 
 For example, a host that beats Toasty on its own, over a slow network:
 

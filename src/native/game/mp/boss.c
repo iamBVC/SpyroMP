@@ -24,6 +24,7 @@
  * others do not apply that hit themselves. */
 
 #include "actor_modes.h"
+#include "actor_states.h"
 #include "actor_type.h"
 #include "funcs.h"
 #include "gamestate.h"
@@ -51,21 +52,23 @@ typedef struct BossDesc {
   short paths[6];      /* PathData pointers in the state block, -1 ends */
   short keep[3];       /* fields (4 bytes) each game keeps its own, -1 ends */
   int *globals[2];     /* level words that go with the fight */
+  short gems;          /* field with the next gem holder a hit releases (an
+                          actor index, -1 none), 0 when it has none */
 } BossDesc;
 
 static const BossDesc s_bosses[] = {
     /* Toasty: GuardState; the stage is its health. */
     {LEVEL_TOASTY, ACTOR_TYPE_ALARM_POST_GUARD, 0x2C,
-     {0x00, 0x04, -1}, {-1}, {0, 0}},
+     {0x00, 0x04, -1}, {-1}, {0, 0}, 0x28},
     /* Doctor Shemp: ShempState; cam points at level data. */
     {LEVEL_DOCTOR_SHEMP, ACTOR_TYPE_DOCTOR_SHEMP, 0x48,
-     {0x20, -1}, {0x24, -1}, {0, 0}},
+     {0x20, -1}, {0x24, -1}, {0, 0}, 0x3C},
     /* Blowhard: BlowhardState up to its sound box; minion is a spawned
        rider, each game's own. The progress words bring the phase back after
        a respawn. */
     {LEVEL_BLOWHARD, ACTOR_TYPE_BLOWHARD, 0x74,
      {0x14, 0x30, 0x34, 0x38, 0x3C, 0x40}, {0x48, -1},
-     {&g_nLevelProgress, &g_nLevelProgressCheckpoint}},
+     {&g_nLevelProgress, &g_nLevelProgressCheckpoint}, 0x64},
     /* Metalhead: MetalheadState; his pods are his health (actors.c). */
     {LEVEL_METALHEAD, ACTOR_TYPE_METALHEAD, 0x54, {0x04, -1}, {-1}, {0, 0}},
     /* Jacques: JacquesState; the rock in hand is each game's own. */
@@ -195,6 +198,28 @@ static int Build(const BossDesc *d, const Actor *a, int idx,
   return o;
 }
 
+/* The holders the runner's hits released since the last state, from OLD up to
+   NEXT, come to the boss as they do there: their gems then drop where he was
+   hit once the holders go from this game (kills.c), not where the level keeps
+   them. */
+static void MoveGems(const Actor *boss, int old, int next) {
+  int n = g_pActorPoolDynBase - g_pActorListBase, k;
+
+  for (k = 0; k < 8 && old != next && old >= 0 && old < n; k++) {
+    Actor *h = &g_pActorListBase[old];
+
+    if (h->type != ACTOR_TYPE_GEM_HOLDER || h->state == 0) {
+      return;
+    }
+    if (h->mode < ACTOR_MODE_DORMANT) {
+      h->posX = boss->posX;
+      h->posY = boss->posY;
+      h->posZ = boss->posZ;
+    }
+    old = ((const GemHolderState *)h->state)->next;
+  }
+}
+
 static void Apply(const BossDesc *d, Actor *a, int idx,
                   const unsigned char *in) {
   unsigned char *st = (unsigned char *)a->state;
@@ -205,6 +230,12 @@ static void Apply(const BossDesc *d, Actor *a, int idx,
   if (in[2] != a->mode && in[2] == s_left[idx] &&
       s_clock - s_change_at[idx] < MP_BOSS_AHEAD) {
     return; /* from before a change this game just made */
+  }
+  if (d->gems != 0) {
+    int next;
+
+    __builtin_memcpy(&next, in + o + d->gems, 4);
+    MoveGems(a, *(const int *)(st + d->gems), next);
   }
   for (k = 0; k < n; k++) {
     local[k] = *(unsigned char **)(st + d->paths[k]);
