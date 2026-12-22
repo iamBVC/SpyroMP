@@ -152,22 +152,14 @@ Default keyboard controls (changeable in `spyro.toml`):
 | --- | --- |
 | D-pad | `W` `A` `S` `D` or the arrow keys |
 | Cross (jump) | `K` or `Space` |
-| Square (charge) | `J` |
-| Circle (flame) | `L` |
-| Triangle | `I` |
+| Square (charge) | `J` or `left Shift` |
+| Circle (flame) | `L` or `left mouse button` |
+| Triangle | `I` or `right mouse button` |
 | L1 / R1 | `Q` / `E` |
 | L2 / R2 (camera) | `U` / `O` |
 | Start | `Enter` |
 | Select | `Backspace` |
 | Microphone on/off (online) | `V` |
-
-With `spyro.example.toml` copied to `spyro.toml`, these work too:
-
-| PlayStation | Extra keys |
-| --- | --- |
-| Square (charge) | left `Shift` |
-| Circle (flame) | left mouse button |
-| Triangle | right mouse button |
 
 In `[input.keyboard]` each button takes up to 4 names. The mouse buttons are
 `mouse_left`, `mouse_middle`, `mouse_right`, `mouse_x1` and `mouse_x2`; the
