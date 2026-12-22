@@ -16,7 +16,11 @@
  * in, which rides out the network's jitter; the depth grows when packets come
  * too late for it, and shrinks back when they stop doing so. A lost packet is
  * a 20 ms silence, faded so it does not click. Loudness and pan follow the
- * speaker's dragon (mp_voice_gains), smoothly over each frame. */
+ * speaker's dragon (mp_voice_gains), smoothly over each frame.
+ *
+ * The microphone's gain and the voices' volume can both push a voice past full
+ * scale: a compressor after each (squeeze) turns the peaks down instead of
+ * letting them clip. */
 
 #include <math.h>
 #include <stdio.h>
@@ -111,16 +115,59 @@ static int adpcm_code(Adpcm *s, int sample) {
   return code;
 }
 
+/* --- loudness -------------------------------------------------------------- */
+
+enum { LOOKAHEAD = 32 }; /* samples (2 ms): the delay this adds */
+#define CEILING 0.95f    /* of full scale */
+
+typedef struct Squeeze {
+  float delay[LOOKAHEAD];
+  int at;
+  float peak, gain; /* gain 0: not started */
+} Squeeze;
+
+/* Amplifies PCM by GAIN and compresses it: a peak that would pass THRESHOLD (of
+   full scale) passes it by only 1/RATIO of the excess, in decibels, and none
+   passes CEILING, whatever the settings. The gain
+   goes down within the look-ahead, so it is already there when the peak is
+   played, and comes back over about 150 ms. */
+static void squeeze(Squeeze *s, short *pcm, int n, float gain, float threshold,
+                    float ratio) {
+  const float attack = 0.12f, release = 0.99958f;
+
+  if (s->gain == 0) {
+    s->gain = 1;
+  }
+  for (int i = 0; i < n; i++) {
+    float in = (float)pcm[i] / 32768 * gain, level = fabsf(in), want = 1, out;
+
+    s->peak = level > s->peak * release ? level : s->peak * release;
+    if (s->peak > threshold) {
+      want = powf(s->peak / threshold, 1 / ratio - 1);
+    }
+    if (s->peak * want > CEILING) {
+      want = CEILING / s->peak;
+    }
+    s->gain += (want - s->gain) * (want < s->gain ? attack : 0.01f);
+    out = s->delay[s->at] * s->gain;
+    s->delay[s->at] = in;
+    s->at = (s->at + 1) % LOOKAHEAD;
+    pcm[i] = (short)clamp((int)lrintf(out * 32767), -32768, 32767);
+  }
+}
+
 /* --- state ----------------------------------------------------------------- */
 
 static int enabled;
 static float volume;
 static const char *mic_name; /* NULL: the default one */
+static float mic_gain, mic_threshold, mic_ratio;
 static unsigned char keys[VOICE_KEYS];
 
 static SDL_AudioStream *mic;
 static int mic_state;
 static Adpcm coder;
+static Squeeze mic_squeeze;
 static uint32_t out_seq;
 static float noise_floor; /* the microphone's level when nobody talks */
 static int gate;          /* frames the gate stays open for */
@@ -143,6 +190,7 @@ typedef struct Speaker {
   uint64_t last_ms, depth_ms, deepened_ms;
   short tail; /* the last sample played, before the gains */
   float gain_l, gain_r;
+  Squeeze squeeze;
   unsigned long received, lost, late, skipped, dropouts;
 } Speaker;
 
@@ -211,6 +259,7 @@ static void mic_open(void) {
     return;
   }
   memset(&coder, 0, sizeof(coder));
+  memset(&mic_squeeze, 0, sizeof(mic_squeeze));
   noise_floor = 0;
   mic_state = VOICE_MIC_ON;
   name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(mic));
@@ -260,7 +309,11 @@ static int gate_open(const short *pcm) {
   if (noise_floor > 0.006f) {
     noise_floor = 0.006f;
   }
-  limit = noise_floor * 3 > 0.004f ? noise_floor * 3 : 0.004f;
+  /* A microphone that needs amplifying is quiet for speech too. */
+  limit = 0.004f / (mic_gain > 1 ? mic_gain : 1);
+  if (limit < noise_floor * 3) {
+    limit = noise_floor * 3;
+  }
   if (level >= limit) {
     gate = HANGOVER;
   } else if (gate > 0) {
@@ -285,9 +338,11 @@ static void mic_frame(void) {
   }
   while (SDL_GetAudioStreamAvailable(mic) >= FRAME_IN_BYTES &&
          SDL_GetAudioStreamData(mic, pcm, FRAME_IN_BYTES) == FRAME_IN_BYTES) {
-    int was_open = gate > 0;
+    int was_open = gate > 0, open = gate_open(pcm);
 
-    if (gate_open(pcm)) {
+    squeeze(&mic_squeeze, pcm, VOICE_FRAME, mic_gain, mic_threshold,
+            mic_ratio);
+    if (open) {
       for (int i = 0; i < preroll_n; i++) {
         send_frame(preroll[i], i == 0);
       }
@@ -419,14 +474,16 @@ static int banked(const Speaker *s) {
   return n;
 }
 
-/* Queues a frame, its gains moving to where the dragon is now. */
-static void play(Speaker *s, int slot, const short *pcm) {
+/* Queues a frame (changing PCM), its gains moving to where the dragon is now. */
+static void play(Speaker *s, int slot, short *pcm) {
   short out[VOICE_FRAME * 2];
   float l = 0, r = 0, dl, dr;
 
   mp_voice_gains(slot, &l, &r);
-  dl = (l * volume - s->gain_l) / VOICE_FRAME;
-  dr = (r * volume - s->gain_r) / VOICE_FRAME;
+  s->tail = pcm[VOICE_FRAME - 1];
+  squeeze(&s->squeeze, pcm, VOICE_FRAME, volume, 0.8f, 20);
+  dl = (l - s->gain_l) / VOICE_FRAME;
+  dr = (r - s->gain_r) / VOICE_FRAME;
   for (int i = 0; i < VOICE_FRAME; i++) {
     s->gain_l += dl;
     s->gain_r += dr;
@@ -434,7 +491,6 @@ static void play(Speaker *s, int slot, const short *pcm) {
     out[2 * i + 1] =
         (short)clamp((int)((float)pcm[i] * s->gain_r), -32768, 32767);
   }
-  s->tail = pcm[VOICE_FRAME - 1];
   SDL_PutAudioStreamData(s->out, out, sizeof(out));
 }
 
@@ -498,8 +554,7 @@ static void speaker_frame(Speaker *s, int slot, uint64_t now) {
     s->faded = 1; /* ramp in */
     s->gain_l = s->gain_r = 0;
     mp_voice_gains(slot, &s->gain_l, &s->gain_r);
-    s->gain_l *= volume;
-    s->gain_r *= volume;
+    memset(&s->squeeze, 0, sizeof(s->squeeze));
   }
   /* More than the depth in hand (a stall that ended, or a microphone whose
      clock is ahead of these speakers'): skip to it, or the delay stays. */
@@ -535,10 +590,14 @@ static void speaker_frame(Speaker *s, int slot, uint64_t now) {
 /* --- the rest of the host -------------------------------------------------- */
 
 void voice_init(int on, double vol, const char *mic_wanted,
+                double gain_wanted, double threshold_db, double ratio,
                 const unsigned char k[VOICE_KEYS]) {
   enabled = on && mp_active();
   volume = (float)vol;
   mic_name = mic_wanted;
+  mic_gain = (float)gain_wanted;
+  mic_threshold = (float)pow(10, threshold_db / 20);
+  mic_ratio = (float)ratio;
   memcpy(keys, k, sizeof(keys));
 }
 

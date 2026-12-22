@@ -247,6 +247,19 @@ Voices travel through the host, unencrypted, on the same UDP port as the game,
 at about 80 kbit/s per speaker and listener. `voice`, `voice_key`,
 `voice_volume` and `voice_mic` in `[multiplayer]` change it or turn it off.
 
+If the others hear you too softly or too loudly, set `voice_mic_gain` in
+`[multiplayer]`: 1 leaves your microphone as it is, 2 doubles it, 0.5 halves
+it (0.1 to 8). A compressor turns loud peaks down, both on your microphone
+and on the voices you hear, so raising the gain or `voice_volume` does not
+make a voice distort. The one on your microphone is set by
+`voice_comp_threshold` (in dB, -6 by default: the level above which it acts)
+and `voice_comp_ratio` (4 by default: 4 dB above it come out as 1 dB; 1 turns
+it off). A lower threshold or a higher ratio evens out whispers and shouts
+more, but makes the voice quieter: make up for it with `voice_mic_gain`.
+Whatever the settings, a fixed limiter keeps the peaks below full scale. None of
+this can repair a microphone that already distorts in Windows: lower its
+level there.
+
 **Flight levels.** The group flies together on the host's clock. A target
 one player takes (a ring, arch, boat, plane or chest) is taken for everyone.
 When the run ends for one player (time up, a crash, or the victory lap), it
@@ -318,7 +331,7 @@ key. The main sections:
 | `[input]`, `[input.analog.*]`, `[input.camera]` | pad type, stick response, right-stick camera |
 | `[input.keyboard]` | the keys for each pad button |
 | `[video]` | resolution scale, aspect ratio, HUD placement |
-| `[multiplayer]` | `mode` (`off`, `host`, `join`), `address`, `port`, `name`, and the voice chat (`voice`, `voice_key`, `voice_volume`, `voice_mic`) |
+| `[multiplayer]` | `mode` (`off`, `host`, `join`), `address`, `port`, `name`, and the voice chat (`voice`, `voice_key`, `voice_volume`, `voice_mic`, `voice_mic_gain`, `voice_comp_threshold`, `voice_comp_ratio`) |
 | `[debug]`, `[debug.start]` | frame limiter, logging, overlay, booting straight into a level |
 
 Any key can also be set from the command line with

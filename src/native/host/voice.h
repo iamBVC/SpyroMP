@@ -23,8 +23,10 @@ enum {
 enum { VOICE_MIC_OFF, VOICE_MIC_ON, VOICE_MIC_UNAVAILABLE };
 
 /* KEYS: SDL scancodes, 0-padded. MIC: part of the microphone's name, NULL for
-   the system's default. No-op (and so is everything else) when !ENABLED. */
+   the system's default; MIC_GAIN amplifies it, and
+   its peaks over THRESHOLD_DB are compressed by RATIO. No-op (and so is everything else) when !ENABLED. */
 void voice_init(int enabled, double volume, const char *mic,
+                double mic_gain, double threshold_db, double ratio,
                 const unsigned char keys[VOICE_KEYS]);
 /* Once per VSync, from mp_frame. */
 void voice_frame(void);

@@ -58,6 +58,9 @@ port = 47300           # UDP; the host must let it through (router / firewall)
 voice = true           # proximity voice chat; false: neither sent nor heard
 voice_key = "v"        # turns the microphone on and off (it starts off)
 voice_volume = 1.0     # the other players' voices, 0..4
+voice_mic_gain = 1.0   # your microphone: 2 = twice as loud, 0.5 = half; 0.1..8
+voice_comp_threshold = -6.0 # dB, -60..0: your voice is compressed over this level
+voice_comp_ratio = 4.0 # 1..20: 4 = 4 dB over it come out as 1; 1 = no compression
 # voice_mic = "Headset" # part of the microphone's name (default: Windows' own)
 
 [debug]

@@ -45,7 +45,8 @@ on. Only players near your dragon hear you, louder the closer they are. The
 player list shows whether your microphone is on, and who is talking. Use
 headphones, or the others will hear themselves back. If the wrong microphone
 is used, set `voice_mic` in `spyro.toml` (see below), or change the default
-one in Windows.
+one in Windows. If the others hear you too softly, raise `voice_mic_gain` there
+(2 is twice as loud); if too loudly, lower it (0.5 is half).
 
 ## Settings
 

@@ -268,6 +268,9 @@ static const struct setting {
     SETTING("multiplayer.voice", SET_BOOL, voice),
     NUMBER("multiplayer.voice_volume", voice_volume, 0, 4),
     SETTING("multiplayer.voice_mic", SET_STRING, voice_mic),
+    NUMBER("multiplayer.voice_mic_gain", voice_mic_gain, 0.1, 8),
+    NUMBER("multiplayer.voice_comp_threshold", voice_comp_threshold, -60, 0),
+    NUMBER("multiplayer.voice_comp_ratio", voice_comp_ratio, 1, 20),
     SETTING("multiplayer.voice_key", SET_KEYS, voice_key),
 #undef KEYS
 #undef STICK
