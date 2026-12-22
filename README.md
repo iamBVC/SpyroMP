@@ -60,7 +60,8 @@ of this repository.
 - **Online co-op** (UDP, one player hosts, up to 16 players):
   - every player sees the others' dragons, with their names above them;
   - a player list with each player's health (Sparx's colour), lives and
-    ping (the round trip to the host, in milliseconds);
+    ping (the round trip to the host, in milliseconds), hidden while you
+    are the only one in the game;
   - shared progress: gems, dragons and eggs collected by anyone count for
     everyone;
   - enemies and other level actors are kept in sync, along with the riders,

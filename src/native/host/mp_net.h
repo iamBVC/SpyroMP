@@ -146,6 +146,8 @@ const char *mp_status(void);
 /* 1 when the status line is a problem: a different game version, a full
    game, no answer from the host (or, hosting, a player just refused). */
 int mp_status_error(void);
+/* Hosting with nobody else in the game: there is no list to show. */
+int mp_alone(void);
 int mp_players(MpPlayerInfo *out, int max);
 
 #ifdef __cplusplus

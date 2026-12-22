@@ -2958,6 +2958,15 @@ int mp_status_error(void) {
            now_ms() - join_since_ms > MP_NO_ANSWER_MS));
 }
 
+int mp_alone(void) {
+  for (int i = 0; i < MP_MAX_PLAYERS; i++) {
+    if (i != my_id && players[i].used) {
+      return 0;
+    }
+  }
+  return mode == MODE_HOST;
+}
+
 const char *mp_status(void) {
   int n = 0;
 

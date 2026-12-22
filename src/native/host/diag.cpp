@@ -452,7 +452,8 @@ static void draw_name_tags(void) {
   }
 }
 
-/* Online co-op: every player down the left of the game's picture. */
+/* Online co-op: every player down the left of the game's picture. Not drawn
+   while hosting alone, unless there is an error to tell (a refused player). */
 static void draw_players(void) {
   static MpPlayerInfo list[MP_MAX_PLAYERS];
   int n = mp_players(list, MP_MAX_PLAYERS);
@@ -460,6 +461,9 @@ static void draw_players(void) {
   ImVec2 win = ImGui::GetIO().DisplaySize;
   float size = mp_font_size();
 
+  if (mp_alone() && !mp_status_error()) {
+    return;
+  }
   ImGui::SetNextWindowPos(ImVec2(origin.x + MARGIN, win.y * 0.25f));
   ImGui::SetNextWindowBgAlpha(0.55f);
   ImGui::PushFont(NULL, size);
