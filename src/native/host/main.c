@@ -162,9 +162,26 @@ int native_vsync_offset(void) { return vsync_offset; }
 int native_hiding_frames(void) { return skipping_intro != 0; }
 
 /* Port A defaults to card1.mcd in the per-user data directory
-   (%APPDATA%\SpyroMP\spyro\), or card1_mp.mcd there for a game that joins
-   another (its saves hold the group's progress, so a single-player card is
-   never touched); "none" removes it. */
+   (%APPDATA%\SpyroMP\spyro\); "none" removes it. A game that joins another
+   takes the card with _mp added to its name (card1_mp.mcd) instead, set or
+   not: its saves hold the group's progress, so a single-player card, or the
+   host's on the same PC, is never touched. */
+static const char *mp_card_path(const char *p) {
+  static char path[1024];
+  const char *dot = strrchr(p, '.');
+  int n;
+
+  if (dot == NULL || strpbrk(dot, "/\\") != NULL) {
+    dot = p + strlen(p);
+  }
+  n = (int)(dot - p);
+  if (n >= 3 && strncmp(dot - 3, "_mp", 3) == 0) {
+    return p;
+  }
+  snprintf(path, sizeof(path), "%.*s_mp%s", n, p, dot);
+  return path;
+}
+
 const char *native_card_path(int port) {
   const char *p = cfg.card[port];
 
@@ -174,12 +191,14 @@ const char *native_card_path(int port) {
     if (dir == NULL) {
       return NULL;
     }
-    snprintf(default_card, sizeof(default_card), "%s%s", dir,
-             cfg.mp_mode == 2 ? "card1_mp.mcd" : "card1.mcd");
+    snprintf(default_card, sizeof(default_card), "%scard1.mcd", dir);
     SDL_free(dir);
     p = cfg.card[0] = default_card;
   }
-  return p == NULL || strcmp(p, "none") == 0 ? NULL : p;
+  if (p == NULL || strcmp(p, "none") == 0) {
+    return NULL;
+  }
+  return port == 0 && cfg.mp_mode == 2 ? mp_card_path(p) : p;
 }
 int native_frames_run(void) { return frames_run; }
 

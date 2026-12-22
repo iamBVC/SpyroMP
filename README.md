@@ -146,6 +146,13 @@ anything it cannot fix by itself, it explains. The full output of the last build
 The game boots as on the console: logo, title screen, then *New game* or
 *Load game* from the memory card.
 
+**Autosave.** About a second after you come back from a level to its home world
+(levels 10, 20, 30, 40, 50 and 60), the game saves by itself in the slot you
+started or loaded the game from, over the save that was there. There is no
+message on screen; the log has an `autosaved in slot` line. A game started
+without a memory card, or straight in a level from the settings, has no slot, so
+it is not saved.
+
 Default keyboard controls (changeable in `spyro.toml`):
 
 | PlayStation | Keys |
@@ -319,10 +326,13 @@ game's own.
 **Eggs.** An egg thief caught by one player is caught for everyone, and the
 egg counts once, for the group.
 
-**Saves.** Each player saves only on their own memory card. A game that joins
-another uses `card1_mp.mcd` (next to the usual `card1.mcd`, in
-`%APPDATA%\SpyroMP\spyro\`) and saves the group's progress there as soon as
-it has taken it, so single-player saves are never touched.
+**Saves.** Each player saves only on their own memory card, and the autosave
+works in every player's game when the group goes back to a home world. A game
+that joins another uses a card of its own, the usual one with `_mp` added to its
+name: `card1_mp.mcd` next to `card1.mcd` (in `%APPDATA%\SpyroMP\spyro\`, or
+where `spyro.toml` or `--memcard` puts it). It saves the group's progress there,
+in slot 1 unless it loaded another, as soon as it has taken it, so single-player
+saves are never touched.
 
 ## Configuration
 
@@ -472,6 +482,7 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | Gnasty Gnorc | the thieves, the chase, the defeat and the ending tested, fought by the host and by the client |
 | Jacques, Blowhard | tested through their phases; Blowhard's phase after a respawn is not tested |
 | Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
+| Autosave | tested alone and with two players |
 | Voice chat | tested with a recorded voice; not with two real microphones |
 | Mouse buttons as controls | the settings are accepted; the clicks are not tested |
 | Boss fights played by hand by two people | not tested |

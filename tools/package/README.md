@@ -12,6 +12,12 @@
 player's name and the server's IP address. Pressing Enter reuses the last
 value typed, which is saved in `name.txt` and `host.txt`.
 
+## Saving
+
+The game saves by itself, in the slot you started or loaded, each time you come
+back from a level to its home world. Players who join save the group's progress
+on a card of their own (`card1_mp.mcd`), apart from their single-player saves.
+
 ## Networking
 
 - **Same home network:** use the host's local IP address, for example

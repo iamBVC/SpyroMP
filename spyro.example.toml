@@ -5,6 +5,7 @@
 
 [memcard]
 port1 = "card1.mcd" # "none" = empty, unset = card1.mcd in the data dir
+                    # (a game that joins another uses card1_mp.mcd instead)
 # port2 = "card2.mcd"
 
 [input]

@@ -6,6 +6,7 @@ void MpTickRemoteSounds(void); /* src/native/game/mp/sound.c */
 void MpSyncScenes(void);        /* src/native/game/mp/scenes.c */
 int MpCloseWatchedTalk(void);
 void MpSyncPause(void);
+void AutosaveFrame(void); /* src/native/game/autosave.c */
 #endif
 #include "actor_cutscene.h"
 #include "actor_states.h"
@@ -2506,6 +2507,7 @@ void GamestateUpdate(void) {
   TickCdMusicStream();
 #ifdef __psyz
   MpSyncPause(); /* src/native/game/mp/scenes.c */
+  AutosaveFrame();
 #endif
 
   if (g_nGamestate != GS_GAMEPLAY) {
