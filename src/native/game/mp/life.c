@@ -119,7 +119,8 @@ void MpLifeGameplayFrame(void) {
                          SPYRO_RQ_FORCE_STATE | SPYRO_RQ_NO_CLIP;
 }
 
-/* Test hook (SPYROMP_TEST_SCENE=frame:9:0 dies, frame:19:0 dies with no
+/* Test hook (SPYROMP_TEST_SCENE=frame:9:0 dies, frame:22:0 dies just after
+   saving a checkpoint where it is, frame:19:0 dies with no
    spare life left, frame:10:0 leaves the level for its world's home as its
    exit does). 1 when done. */
 __attribute__((export_name("native_mp_test_life"))) int
@@ -127,7 +128,14 @@ native_mp_test_life(int kind) {
   if (g_nGamestate != GS_GAMEPLAY) {
     return 0;
   }
-  if (kind == 9 || kind == 19) {
+  if (kind == 9 || kind == 19 || kind == 22) {
+    if (kind == 22) {
+      static Actor here;
+
+      CopyVector(&here.posX, g_anSpyroWorldPos);
+      here.posZ -= SPYRO_RADIUS;
+      SetSpawnAnchorFromActor(&here, 0);
+    }
     if (kind == 19) {
       g_nExtraLives = 0;
     }

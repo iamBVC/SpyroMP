@@ -63,9 +63,11 @@ typedef struct GemRec {
 typedef struct Gem {
   Actor *a;              /* 0 none */
   unsigned char claim, origin, own;
-  unsigned char follow;  /* goes where s_best has it */
+  unsigned char follow;  /* goes where REC has it */
   unsigned char held;    /* made COLLECT_INERT here: it flies to another */
   int fast;              /* sent every frame until then */
+  int heard;             /* when REC came */
+  GemRec rec;            /* followed: the last news from a better claim */
 } Gem;
 
 static Gem s_gems[256];
@@ -235,24 +237,30 @@ static void Ease(int *p, const int *to) {
 
 static void Follow(int idx, int me) {
   Gem *g = &s_gems[idx];
-  const GemRec *r = &s_best[idx];
+  const GemRec *b = &s_best[idx], *r = &g->rec;
   Actor *a = g->a;
   PickupState *st = a->state;
-  int fresh = s_heard[idx] != 0 && s_clock - s_heard[idx] <= MP_GEM_STALE;
+  int fresh;
 
   if (a->subMode == COLLECT_HOMING) {
     return; /* this game's dragon is taking it */
   }
-  if (fresh && Before(r->claim, r->origin, r->own, s_from[idx], g->claim,
-                      g->origin, g->own, me)) {
-    g->claim = r->claim;
-    g->origin = r->origin;
+  /* Only a better claim moves it: once its thrower has left, not the copy
+     another game has just dropped. */
+  if (s_heard[idx] != 0 && s_clock - s_heard[idx] <= MP_GEM_STALE &&
+      Before(b->claim, b->origin, b->own, s_from[idx], g->claim, g->origin,
+             g->own, me)) {
+    g->claim = b->claim;
+    g->origin = b->origin;
     g->own = 0;
     g->follow = 1;
+    g->rec = *b;
+    g->heard = s_heard[idx];
   }
   if (!g->follow) {
     return;
   }
+  fresh = s_clock - g->heard <= MP_GEM_STALE;
   if (!fresh && r->subMode != COLLECT_REST) {
     /* Its game went quiet with the gem in the air: it comes down here. */
     g->follow = 0;
@@ -296,7 +304,7 @@ static void Put(int idx) {
   GemRec *r = &s_buf.r[s_buf.n++];
 
   if (g->follow) {
-    *r = s_best[idx]; /* where it goes, not where it is on the way */
+    *r = g->rec; /* where it goes, not where it is on the way */
   } else {
     r->subMode = a->subMode;
     r->restMode = st->restMode;
@@ -341,7 +349,7 @@ static void Tell(void) {
 
       s_cursor = (s_cursor + 1) & 255;
       if (g->a != 0 && g->a->subMode == COLLECT_REST && s_clock >= g->fast &&
-          (!g->follow || s_best[k].subMode == COLLECT_REST)) {
+          (!g->follow || g->rec.subMode == COLLECT_REST)) {
         Put(k);
       }
     }

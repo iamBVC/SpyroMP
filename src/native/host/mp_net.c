@@ -270,7 +270,11 @@ static struct {
   int len;
   int fresh;
   unsigned char data[MP_BOSS_MAX];
+  uint64_t ms; /* when it came */
 } boss_in[MP_BOSS_SLOTS];
+/* One not read in time (this game took the boss over just then) is no news
+   any more once another player runs the boss again. */
+#define MP_BOSS_FRESH_MS 300
 static uint64_t claim_until[256];
 static unsigned char is_boss[256]; /* boss.c sends its state each frame */
 /* When each player's level was last loaded, as this game sees it: at once
@@ -1884,11 +1888,15 @@ static void take_boss(const unsigned char *buf, int len) {
   boss_in[slot].idx = idx;
   boss_in[slot].len = n;
   boss_in[slot].fresh = 1;
+  boss_in[slot].ms = now_ms();
   memcpy(boss_in[slot].data, buf + 12, (size_t)n);
 }
 
 int mp_boss_in(int *idx, void *dst, int max) {
   for (int k = 0; k < MP_BOSS_SLOTS; k++) {
+    if (now_ms() - boss_in[k].ms > MP_BOSS_FRESH_MS) {
+      boss_in[k].fresh = 0;
+    }
     if (boss_in[k].idx >= 0 && boss_in[k].fresh &&
         owner[boss_in[k].idx] != my_id && boss_in[k].len <= max &&
         actor_level == read_int(ADDR_LEVEL)) {
@@ -2832,7 +2840,8 @@ void mp_frame(void) {
           test_scene = 0;
         }
       } else if (test_scene > 0 && native_frames_run() >= test_scene &&
-          (scene_kind == 9 || scene_kind == 10 || scene_kind == 19)) {
+          (scene_kind == 9 || scene_kind == 10 || scene_kind == 19 ||
+           scene_kind == 22)) {
         if (w2c_spyro_native_mp_test_life(native_instance(), (u32)scene_kind)) {
           printf("mp: test life %d\n", scene_kind);
           test_scene = 0;
@@ -3042,13 +3051,17 @@ int mp_status_error(void) {
            now_ms() - join_since_ms > MP_NO_ANSWER_MS));
 }
 
-int mp_alone(void) {
-  for (int i = 0; i < MP_MAX_PLAYERS; i++) {
+int mp_others(void) {
+  for (int i = 0; mode != MODE_OFF && my_id >= 0 && i < MP_MAX_PLAYERS; i++) {
     if (i != my_id && players[i].used) {
-      return 0;
+      return 1;
     }
   }
-  return mode == MODE_HOST;
+  return 0;
+}
+
+int mp_alone(void) {
+  return mode == MODE_HOST && !mp_others();
 }
 
 const char *mp_status(void) {

@@ -266,7 +266,12 @@ static void mic_open(void) {
   printf("mp: voice: microphone on (%s)\n", name != NULL ? name : "default");
 }
 
+/* With nobody else in the game there is nobody to talk to: the key does
+   nothing, and a microphone left on is closed (see voice_frame). */
 static void mic_toggle(void) {
+  if (!mp_others()) {
+    return;
+  }
   if (mic_state == VOICE_MIC_ON) {
     mic_close(VOICE_MIC_OFF);
     printf("mp: voice: microphone off\n");
@@ -610,7 +615,7 @@ void voice_key(int scancode) {
   }
 }
 
-int voice_key_code(void) { return enabled ? keys[0] : 0; }
+int voice_key_code(void) { return enabled && mp_others() ? keys[0] : 0; }
 
 int voice_mic(void) { return mic_state; }
 
@@ -678,6 +683,12 @@ void voice_frame(void) {
     return;
   }
   test_keys();
+  if (mic_state != VOICE_MIC_OFF && !mp_others()) {
+    if (mic_state == VOICE_MIC_ON) {
+      printf("mp: voice: microphone off, nobody else is in the game\n");
+    }
+    mic_close(VOICE_MIC_OFF);
+  }
   mic_frame();
   for (int i = 0; i < MP_MAX_PLAYERS; i++) {
     speaker_frame(&speakers[i], i, now);

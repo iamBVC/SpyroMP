@@ -2,7 +2,7 @@
  *
  * SPYROMP_TEST_FIGHT=frame:role:period (src/native/host/mp_net.c) calls
  * native_mp_test_fight each VSync from FRAME on, in Toasty's, Doctor Shemp's,
- * Metalhead's and Gnasty Gnorc's levels. It holds the dragon where the fight needs it and
+ * Blowhard's, Metalhead's and Gnasty Gnorc's levels. It holds the dragon where the fight needs it and
  * raises the hit bits its flame or charge would, every PERIOD VSyncs; the
  * game's own rules then decide whether the hit counts. ROLE 1 fights, 2 only
  * stays where it is, 3 stays near the boss without hitting it. */
@@ -29,6 +29,7 @@ int printf(const char *fmt, ...);
 #define GUARD_STAGE 0x10
 #define SHEMP_PHASE 0x1C
 #define METALHEAD_PHASE 0x00
+#define BLOWHARD_PHASE 0x44
 #define GNASTY_PHASE 0x5C
 #define GNASTY_DOOR_BOX 0x88
 #define GNASTY_KEY2 0xBC
@@ -218,6 +219,23 @@ static void LogGems(void) {
   }
 }
 
+/* Near enough to wake him, in his sight. */
+static void FightBlowhard(int role, int hit) {
+  Actor *b = Find(ACTOR_TYPE_BLOWHARD, -1);
+
+  if (b == 0) {
+    return;
+  }
+  Stand(&b->posX, role == 1 ? 0x1200 : -0x1200, 0, 0x200);
+  Face(b);
+  if (role == 1 && hit &&
+      (b->mode == BLOWHARD_P1_HOVER || b->mode == BLOWHARD_P1_DROP_RIDER ||
+       (b->mode >= BLOWHARD_P2_PATROL && b->mode <= BLOWHARD_P2_WAIT) ||
+       (b->mode >= BLOWHARD_P3_PATROL && b->mode <= BLOWHARD_P3_WAIT))) {
+    Hit(b, ACTOR_HIT_FLAME);
+  }
+}
+
 static void FightMetalhead(int role, int hit) {
   Actor *m = Find(ACTOR_TYPE_METALHEAD, -1), *t;
   int left;
@@ -307,6 +325,8 @@ native_mp_test_fight(int role, int hit, int frame) {
         FightToasty(role, hit);
       } else if (g_nActiveLevelId == LEVEL_DOCTOR_SHEMP) {
         FightShemp(role, hit);
+      } else if (g_nActiveLevelId == LEVEL_BLOWHARD) {
+        FightBlowhard(role, hit);
       } else if (g_nActiveLevelId == LEVEL_METALHEAD) {
         FightMetalhead(role, hit);
       } else if (g_nActiveLevelId == LEVEL_GNASTY_GNORC) {
@@ -353,6 +373,8 @@ native_mp_test_fight(int role, int hit, int frame) {
                   : g_nActiveLevelId == LEVEL_TOASTY ? ST_INT(a, GUARD_STAGE)
                   : g_nActiveLevelId == LEVEL_DOCTOR_SHEMP
                       ? ST_INT(a, SHEMP_PHASE)
+                  : g_nActiveLevelId == LEVEL_BLOWHARD
+                      ? ST_INT(a, BLOWHARD_PHASE)
                   : g_nActiveLevelId == LEVEL_METALHEAD
                       ? ST_INT(a, METALHEAD_PHASE)
                       : ST_INT(a, GNASTY_PHASE);

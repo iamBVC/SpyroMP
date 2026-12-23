@@ -249,7 +249,9 @@ Each run writes its full output to `logs\<script>_<date>_<time>.log`
 
 **Voice chat.** Press `V` to turn your microphone on, and again to turn it
 off. It is off when the game starts, and while it is off it is closed: nothing
-is recorded. While it is on it stays on, even with the game in the background,
+is recorded. With nobody else in the game the key does nothing, and when the
+last of the others leaves, your microphone is turned off: press `V` again once
+someone is back. While it is on it stays on, even with the game in the background,
 but only speech is sent, not the silence between sentences. The player list
 shows your microphone's state, and a green loudspeaker marks whoever is
 talking, in the list and above their dragon. A voice comes from the side its
@@ -480,12 +482,13 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | --- | --- |
 | Toasty | fought from start to defeat by a simulated player, as host and as client; the player running him dying, and joining during the fight and after it, tested too |
 | Doctor Shemp | the same: his three phases and all his attacks |
-| Metalhead | the same, except joining during the fight |
+| Metalhead | the same |
 | Gnasty Gnorc | the thieves, the chase, the defeat and the ending tested, fought by the host and by the client |
-| Jacques, Blowhard | tested through their phases; Blowhard's phase after a respawn is not tested |
+| Blowhard | his three phases, fought to defeat; the host, the client or both dying in the second one, with and without a checkpoint |
+| Jacques | tested through his phases |
 | Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
 | Autosave | tested alone and with two players |
-| Dropped gems | same place in every game: tested with two players in 8 levels, also on the simulated network, and with a third joining after the drops |
+| Dropped gems | same place in every game: tested with two players in 8 levels, also on the simulated network, with a third joining after the drops, and after the player who dropped them left |
 | Voice chat | tested with a recorded voice; not with two real microphones |
 | Mouse buttons as controls | the settings are accepted; the clicks are not tested |
 | Boss fights played by hand by two people | not tested |
@@ -501,7 +504,7 @@ before starting it; they last until that window is closed, or until
 | --- | --- |
 | `SPYROMP_NET_SIM=delay:jitter:loss` | every packet this game sends leaves DELAY ms late, give or take JITTER ms, and LOSS percent are dropped |
 | `SPYROMP_TEST_GEMS=1` | logs where every dropped gem is, every 150 frames |
-| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
+| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Blowhard's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
 
 For example, a host that beats Toasty on its own, over a slow network:
 

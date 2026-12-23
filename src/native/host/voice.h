@@ -32,9 +32,11 @@ void voice_init(int enabled, double volume, const char *mic,
 void voice_frame(void);
 void voice_close(void);
 
-/* A key went down: toggles the microphone if it is the voice key. */
+/* A key went down: toggles the microphone if it is the voice key, and somebody
+   else is in the game. */
 void voice_key(int scancode);
-/* The first voice key, a scancode; 0 when voice chat is off or has none. */
+/* The first voice key, a scancode; 0 when voice chat is off or has none, or
+   when nobody else is in the game. */
 int voice_key_code(void);
 int voice_mic(void); /* VOICE_MIC_* */
 

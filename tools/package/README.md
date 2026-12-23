@@ -49,7 +49,7 @@ right one looks.
 ## Voice chat
 
 Press V to talk, and V again to stop: the microphone is off until you turn it
-on. Only players near your dragon hear you, louder the closer they are. The
+on, and it stays off while you are alone in the game. Only players near your dragon hear you, louder the closer they are. The
 player list shows whether your microphone is on, and who is talking. Use
 headphones, or the others will hear themselves back. If the wrong microphone
 is used, set `voice_mic` in `spyro.toml` (see below), or change the default
