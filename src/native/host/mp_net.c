@@ -14,6 +14,8 @@
  *   SPAWNED  both  id u8, level i16, the loaded actors this player runs
  *                  and the spawned actors it runs for them
  *                  (src/native/game/mp/spawned.c), every game frame
+ *   GEMS     both  id u8, level i16, the dropped gems this player has and
+ *                  where they lie (src/native/game/mp/gems.c)
  *   PING     c->h  stamp u32                      every MP_PING_MS
  *   PONG     h->c  stamp u32                      the PING's, at once
  *   STATE    both  id u8, seq u32, level i16, gamestate u8, health u8,
@@ -74,7 +76,7 @@ typedef int mp_socket;
 #include "native_host.h"
 #include "voice.h"
 
-#define MP_VERSION 11
+#define MP_VERSION 12
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -171,7 +173,8 @@ enum {
   PK_PONG,
   PK_LEVEL,
   PK_SPAWNED,
-  PK_VOICE
+  PK_VOICE,
+  PK_GEMS
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -307,6 +310,14 @@ static struct {
   uint64_t ms;
   unsigned char data[MP_SPAWNED_MAX];
 } spawned_in[MP_MAX_PLAYERS];
+/* Each player's dropped gems (gems.c), from PK_GEMS: read once. */
+#define MP_GEMS_MAX 1400
+static struct {
+  int level;
+  int len; /* 0 read already */
+  uint64_t ms;
+  unsigned char data[MP_GEMS_MAX];
+} gems_in[MP_MAX_PLAYERS];
 /* The pause menu another player last opened (1) or closed (0), -1 when
    none came; older than MP_MENU_MAX_AGE_MS, dropped. */
 #define MP_MENU_MAX_AGE_MS 3000
@@ -1736,6 +1747,58 @@ int mp_spawned_in(int slot, void *out, int max) {
   return spawned_in[slot].len;
 }
 
+void mp_gems_out(const void *data, int len) {
+  unsigned char buf[16 + MP_GEMS_MAX];
+  int level = read_int(ADDR_LEVEL), o;
+  int16_t lv = (int16_t)level;
+
+  if (mode == MODE_OFF || my_id < 0 || len <= 0 || len > MP_GEMS_MAX ||
+      !valid_level(level)) {
+    return;
+  }
+  o = put_header(buf, PK_GEMS);
+  buf[o++] = (unsigned char)my_id;
+  memcpy(buf + o, &lv, 2);
+  o += 2;
+  memcpy(buf + o, data, (size_t)len);
+  send_all(buf, o + len);
+}
+
+static void take_gems(const unsigned char *buf, int len) {
+  int sender = buf[6], n = len - 9;
+  int16_t lv;
+
+  if (sender == my_id || sender >= MP_MAX_PLAYERS || n <= 0 ||
+      n > MP_GEMS_MAX) {
+    return;
+  }
+  memcpy(&lv, buf + 7, 2);
+  gems_in[sender].level = lv;
+  gems_in[sender].len = n;
+  gems_in[sender].ms = now_ms();
+  memcpy(gems_in[sender].data, buf + 9, (size_t)n);
+}
+
+int mp_gems_in(int slot, void *out, int max) {
+  int level = read_int(ADDR_LEVEL), n;
+  const Player *pl;
+
+  if (mode == MODE_OFF || my_id < 0 || slot < 0 || slot >= MP_MAX_PLAYERS ||
+      slot == my_id) {
+    return 0;
+  }
+  pl = &players[slot];
+  n = gems_in[slot].len;
+  if (!pl->used || gems_in[slot].level != level || pl->level != level ||
+      pl->gamestate != GS_GAMEPLAY || n > max ||
+      now_ms() - gems_in[slot].ms > MP_SPAWNED_FRESH_MS) {
+    return 0;
+  }
+  gems_in[slot].len = 0;
+  memcpy(out, gems_in[slot].data, (size_t)n);
+  return n;
+}
+
 int mp_owner(int idx) {
   if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
       actor_level != read_int(ADDR_LEVEL)) {
@@ -2131,11 +2194,14 @@ static void host_packet(const unsigned char *buf, int len,
   case PK_KILLS:
   case PK_LEVEL:
   case PK_SPAWNED:
+  case PK_GEMS:
     if (id < 0 || len < 10 || buf[6] != id) {
       return;
     }
     relay(id, buf, len);
-    if (buf[5] == PK_SPAWNED) {
+    if (buf[5] == PK_GEMS) {
+      take_gems(buf, len);
+    } else if (buf[5] == PK_SPAWNED) {
       take_spawned(buf, len);
     } else if (buf[5] == PK_LEVEL) {
       take_level(buf, len);
@@ -2297,6 +2363,11 @@ static void client_packet(const unsigned char *buf, int len,
   case PK_SPAWNED:
     if (len >= 10) {
       take_spawned(buf, len);
+    }
+    break;
+  case PK_GEMS:
+    if (len >= 10) {
+      take_gems(buf, len);
     }
     break;
   case PK_VOICE:
@@ -2686,6 +2757,18 @@ void mp_frame(void) {
                  (c >> 16) & 0xFF, (c >> 24) & 0xFF);
         }
       }
+      {
+        /* SPYROMP_TEST_GEMS=1: where every dropped gem is (gems.c). */
+        static int gems_log = -1;
+
+        if (gems_log < 0) {
+          gems_log = getenv("SPYROMP_TEST_GEMS") != NULL;
+        }
+        if (gems_log && native_frames_run() % 150 == 0) {
+          w2c_spyro_native_mp_test_gems(native_instance(),
+                                        (u32)native_frames_run());
+        }
+      }
       if (getenv("SPYROMP_TEST_SCENE") != NULL) {
         static int last_boss = -1;
         int b = (int)w2c_spyro_native_mp_test_boss(native_instance(), 13);
@@ -2721,7 +2804,8 @@ void mp_frame(void) {
       if (test_scene > 0 && native_frames_run() >= test_scene &&
           scene_kind == 16) {
         printf("mp: test: flamed %d actors\n",
-               (int)w2c_spyro_native_mp_test_kills(native_instance()));
+               (int)w2c_spyro_native_mp_test_kills(native_instance(),
+                                                   (u32)scene_arg));
         test_scene = 0;
       }
       if (scene_kind == 15) {

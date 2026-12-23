@@ -125,6 +125,10 @@ int mp_pickups_in(int *dst, int max);
    length, else 0). */
 void mp_level_out(const void *data, int len);
 int mp_level_in(int slot, void *out, int max);
+/* Dropped gems (src/native/game/mp/gems.c): this game's blob out, and player
+   SLOT's latest, once. */
+void mp_gems_out(const void *data, int len);
+int mp_gems_in(int slot, void *out, int max);
 /* Spawned actors (src/native/game/mp/spawned.c): this game's blob out, and
    player SLOT's latest while fresh; who runs loaded actor IDX (-1 none) and
    this game's player id; hits on spawned actors (sender, root, seq<<8|bits). */

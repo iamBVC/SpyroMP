@@ -66,6 +66,7 @@ of this repository.
     everyone;
   - enemies and other level actors are kept in sync, along with the riders,
     boulders, platforms and mines spawned during play;
+  - gems dropped by enemies and chests land in the same place for everyone;
   - the group always travels together: when one player enters a portal, the
     others follow with the same flight and treasure tally;
   - the other players' flame breath, Sparx and sounds (positioned in 3D and
@@ -484,6 +485,7 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | Jacques, Blowhard | tested through their phases; Blowhard's phase after a respawn is not tested |
 | Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
 | Autosave | tested alone and with two players |
+| Dropped gems | same place in every game: tested with two players in 8 levels, also on the simulated network, and with a third joining after the drops |
 | Voice chat | tested with a recorded voice; not with two real microphones |
 | Mouse buttons as controls | the settings are accepted; the clicks are not tested |
 | Boss fights played by hand by two people | not tested |
@@ -498,6 +500,7 @@ before starting it; they last until that window is closed, or until
 | Variable | Effect |
 | --- | --- |
 | `SPYROMP_NET_SIM=delay:jitter:loss` | every packet this game sends leaves DELAY ms late, give or take JITTER ms, and LOSS percent are dropped |
+| `SPYROMP_TEST_GEMS=1` | logs where every dropped gem is, every 150 frames |
 | `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
 
 For example, a host that beats Toasty on its own, over a slow network:

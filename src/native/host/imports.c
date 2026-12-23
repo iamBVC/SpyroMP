@@ -384,6 +384,18 @@ u32 w2c_host_mp_level_in(struct w2c_host *h, u32 slot, u32 out, u32 max) {
   return (u32)mp_level_in((int)slot, PTR(out), (int)max);
 }
 
+void w2c_host_mp_gems_out(struct w2c_host *h, u32 data, u32 len) {
+  (void)h;
+  if (len <= 4096) {
+    mp_gems_out(PTR(data), (int)len);
+  }
+}
+
+u32 w2c_host_mp_gems_in(struct w2c_host *h, u32 slot, u32 out, u32 max) {
+  (void)h;
+  return (u32)mp_gems_in((int)slot, PTR(out), (int)max);
+}
+
 void w2c_host_mp_spawned_out(struct w2c_host *h, u32 data, u32 len) {
   (void)h;
   if (len <= 4096) {

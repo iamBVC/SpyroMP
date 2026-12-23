@@ -29,6 +29,8 @@ int printf(const char *fmt, ...);
 
 int MpIsBoss(const Actor *a);     /* boss.c: their defeat is the boss sync's, */
 int MpBossRunsElsewhere(int idx); /* while another game still runs them */
+void MpGemLate(int idx);          /* gems.c */
+extern int g_nMpTestFly;          /* gems.c */
 
 #define MP_KILL_WAIT (5 * 60) /* frames another player's defeat waits */
 #define MP_KILL_CHECK 15      /* frames between looks */
@@ -48,6 +50,7 @@ static int DropGems(Actor *a, int idx) {
        (1 << (idx & 31))) != 0) {
     return 0;
   }
+  MpGemLate(idx);
   return SpawnActorDeathDrop(a, DROP_HOP, 0, 0) != 0;
 }
 
@@ -163,10 +166,34 @@ void MpSyncKills(void) {
   }
 }
 
-/* Test hook (SPYROMP_TEST_SCENE=frame:16:0): flames every loaded actor that
-   is not a gem, as this game's dragon would; how many. */
+static int s_test_bits;  /* the hit it gives */
+static int s_test_flame; /* the next loaded actor to flame, plus 1 */
+
+/* Hook: with this game's own hits (actors.c), for the test below: one actor
+   a frame, as the hits sent to the others wait in a short queue. */
+void MpTestFlames(void) {
+  while (s_test_flame > 0) {
+    Actor *a = &g_pActorListBase[s_test_flame - 1];
+
+    if (a >= g_pActorPoolDynBase || a->mode == ACTOR_MODE_END) {
+      s_test_flame = 0;
+      return;
+    }
+    s_test_flame++;
+    if (a->mode < ACTOR_MODE_DORMANT &&
+        (a->type < ACTOR_TYPE_GEM_1 || a->type > ACTOR_TYPE_GEM_25)) {
+      a->flags |= s_test_bits;
+      return;
+    }
+  }
+}
+
+/* Test hook (SPYROMP_TEST_SCENE=frame:16:HOW): hits every loaded actor that
+   is not a gem, one a frame, as this game's dragon would; how many. HOW: 0
+   flames, 1 charges, 2 flames, with every gem dropped from then on
+   flying to the dragon; 3 only sets that, for the other game. */
 __attribute__((export_name("native_mp_test_kills"))) int
-native_mp_test_kills(void) {
+native_mp_test_kills(int how) {
   Actor *a;
   int n = 0;
 
@@ -177,10 +204,12 @@ native_mp_test_kills(void) {
        a++) {
     if (a->mode < ACTOR_MODE_DORMANT &&
         (a->type < ACTOR_TYPE_GEM_1 || a->type > ACTOR_TYPE_GEM_25)) {
-      a->flags |= ACTOR_HIT_FLAME;
       n++;
     }
   }
+  g_nMpTestFly = how >= 2;
+  s_test_flame = how != 3;
+  s_test_bits = how == 1 ? ACTOR_HIT_CHARGE : ACTOR_HIT_FLAME;
   return n;
 }
 

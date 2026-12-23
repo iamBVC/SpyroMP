@@ -13,7 +13,7 @@
  *
  * Gems an enemy drops are spawned actors, numbered differently in each game;
  * they carry the dropper's pool index, by which a pickup takes them out of
- * the other games. */
+ * the other games. Where each one lands is gems.c's. */
 
 #include "actor_type.h"
 #include "emit_record.h"
@@ -55,6 +55,9 @@ void MpBossEnd(void);           /* boss.c */
 void MpSyncKills(void);         /* kills.c */
 void MpSyncLevel(void);         /* level_state.c */
 void MpSyncSpawned(void);       /* spawned.c */
+void MpSyncGems(void);          /* gems.c */
+void MpGemHit(int idx, int mine); /* gems.c */
+void MpTestFlames(void);        /* kills.c */
 
 /* The hit bits a game shares for an actor: its dragon's, and for
    Metalhead's pods the blasts too (his own shots break them). */
@@ -139,6 +142,7 @@ void MpAfterActorsUpdate(void) {
   MpSyncKills();
   MpSyncLevel();
   MpSyncSpawned();
+  MpSyncGems();
 }
 
 /* Egg thieves this player's dragon hit, by actor index: the frame (of
@@ -163,6 +167,7 @@ void MpAfterSpyroTick(void) {
       reported[i] = 0;
     }
   }
+  MpTestFlames();
   /* The hits this player's dragon landed this frame. */
   for (i = 0, a = g_pActorListBase; i < 256 && a < g_pActorPoolDynBase &&
                                     a->mode != ACTOR_MODE_END;
@@ -171,6 +176,7 @@ void MpAfterSpyroTick(void) {
 
     if (bits != 0 && !reported[i] && a->mode < ACTOR_MODE_DORMANT) {
       host_mp_hit_out(i, bits);
+      MpGemHit(i, 1);
       if ((a->flags & ACTOR_HIT_BY_SPYRO) != 0 && MpIsBoss(a)) {
         MpClaimBoss(i); /* this game judges its own dragon's hit */
       }
@@ -194,6 +200,7 @@ void MpAfterSpyroTick(void) {
       continue; /* the hitter's game runs the boss and judges it */
     }
     a->flags |= hits[2 * i + 1];
+    MpGemHit(idx, 0);
     reported[idx] = 1; /* not this player's to report */
   }
 }
