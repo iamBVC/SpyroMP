@@ -222,21 +222,46 @@ static void ClearSlot(int k) {
   s_reported[k] = 0;
 }
 
-/* Metalhead's spray, with his pods', can put out more shots than the level's
-   memory has room for (91 actors), and the game does not check: the last ones
-   would write over the others' state, and crash it. Short of room, a new shot
-   takes the place of the oldest. */
+/* Actors nothing points at and nobody misses. */
+static int IsExpendable(int type) {
+  static const short range[][2] = {
+      {ACTOR_TYPE_POD_SHOT, 1},          {ACTOR_TYPE_SEED_POD_SHARD, 3},
+      {ACTOR_TYPE_GROUND_BOUNCE_SHARD, 1}, {ACTOR_TYPE_RUBBLE_SHARD, 1},
+      {ACTOR_TYPE_BOULDER_DEBRIS, 3},    {ACTOR_TYPE_STATUE_SHARD, 1},
+      {ACTOR_TYPE_WOOD_CHEST_SHARD, 3},  {ACTOR_TYPE_BOUNCE_DEBRIS, 1},
+      {ACTOR_TYPE_SPARKLE_SHARD, 1},     {ACTOR_TYPE_WOOD_SHARD, 2},
+      {ACTOR_TYPE_FALLING_DEBRIS, 1},    {ACTOR_TYPE_TUMBLE_SHARD, 1},
+      {ACTOR_TYPE_HAZARD1_ENTER_FX, 2},  {ACTOR_TYPE_HAZARD0_DEATH_FX, 1},
+      {ACTOR_TYPE_LIFE_CHEST_SHARD, 3},  {ACTOR_TYPE_HAZARD0_ENTER_FX, 1},
+      {ACTOR_TYPE_HAZARD2_ENTER_FX, 2},
+  };
+  int k;
+
+  for (k = 0; k < (int)(sizeof(range) / sizeof(range[0])); k++) {
+    if (type >= range[k][0] && type < range[k][0] + range[k][1]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Metalhead's spray, with his pods', can put out more than the level's memory
+   has room for (91 actors), and the game does not check: the last ones would
+   write over the others' state, and crash it. Short of room, a new actor
+   takes the place of the oldest shot, shard or splash. */
 #define MP_SHOT_ROOM 8
-static void MakeRoomForShot(void) {
+#define MP_SPAWN_ROOM 4
+static void MakeRoom(int type) {
   int k, oldest = -1;
 
-  if (g_nActorPoolCapacity - g_nActorPoolLiveCount >= MP_SHOT_ROOM) {
+  if (g_nActorPoolCapacity - g_nActorPoolLiveCount >=
+      (type == ACTOR_TYPE_POD_SHOT ? MP_SHOT_ROOM : MP_SPAWN_ROOM)) {
     return;
   }
   for (k = 0; k < MP_SLOTS && SlotActor(k)->mode != ACTOR_MODE_END; k++) {
     Actor *a = SlotActor(k);
 
-    if (a->mode < ACTOR_MODE_DORMANT && a->type == ACTOR_TYPE_POD_SHOT &&
+    if (a->mode < ACTOR_MODE_DORMANT && IsExpendable(a->type) &&
         (oldest < 0 || (short)(s_serial[k] - s_serial[oldest]) < 0)) {
       oldest = k;
     }
@@ -252,9 +277,7 @@ static Actor *MpSpawnActor(int type, Actor *parent) {
   Actor *a;
   int k, root = -1, pk = Slot(parent);
 
-  if (type == ACTOR_TYPE_POD_SHOT) {
-    MakeRoomForShot();
-  }
+  MakeRoom(type);
   a = s_spawn(type, parent);
   k = Slot(a);
 
@@ -278,12 +301,18 @@ static Actor *MpSpawnActor(int type, Actor *parent) {
 }
 
 void MpBossReloaded(void); /* boss.c */
+void MpMobsReloaded(void); /* mobs.c */
+void MpLevelStateReloaded(void); /* level_state.c */
+void MpKillsReloaded(void); /* kills.c */
 
 /* The level's actors are loaded again: on arrival, or after a death
    (scenes.c, as a respawn does not set the level's hooks again). */
 void MpLevelReloaded(void) {
   s_level = -1; /* the pool is new */
   MpBossReloaded();
+  MpMobsReloaded();
+  MpLevelStateReloaded();
+  MpKillsReloaded();
 }
 
 /* Hook: the end of ApplyPerLevelGlobalsTable (the level's hooks are set). */

@@ -23,6 +23,10 @@
 #include "cd_stream.h"
 #include "actor_cutscene.h"
 
+#ifdef __psyz
+void MpActorBegin(Actor *actor); /* src/native/game/mp/boss.c */
+#endif
+
 /* ANIM_ADVANCE / ENTER_POSE (level_update_actors_macros.h) rate. */
 #define ANIM_RATE16 0x10
 
@@ -60,6 +64,9 @@ void Level0_UpdateActors(void) {
 
   /* Visit every actor on the list; dormant ones (state >= 0x80) are skipped. */
   while (actor = *actorList++) {
+#ifdef __psyz
+    MpActorBegin(actor); /* src/native/game/mp/boss.c */
+#endif
     if (actor->mode >= ACTOR_MODE_DORMANT) {
       continue;
     }

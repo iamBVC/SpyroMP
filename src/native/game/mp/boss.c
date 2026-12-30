@@ -13,10 +13,11 @@
  * shots, spawns its shots and rocks and hurts a dragon in reach. In the
  * games that do not run it, the boss sees the dragon of the player who does
  * (the nearest) in place of the local one, for its own update only
- * (MpBossBegin / MpBossEnd, called by the boss levels' actor loops): so it
+ * (MpActorBegin / MpBossEnd, called by the levels' actor loops): so it
  * makes the same choices and goes after that player in every game. What it
- * did to the dragon it saw is undone unless the local one is next to it. A state in the mode this game's boss has just left is an old
- * one still on its way: it is not taken (that would play the change twice).
+ * did to the dragon it saw is undone unless the local one is next to it. A
+ * state in the mode this game's boss has just left is an old one still on
+ * its way: it is not taken (that would play the change twice).
  *
  * Hits: whether one counts often depends on where the dragon stands (behind
  * Doctor Shemp, in Blowhard's sight), so the game of the player who hit the
@@ -40,6 +41,8 @@ MP_HOST("mp_hit_out") void host_mp_hit_out(int idx, int bits);
 MP_HOST("mp_boss_out") void host_mp_boss_out(int idx, const void *data, int len);
 MP_HOST("mp_boss_in") int host_mp_boss_in(int *idx, void *buf, int max);
 MP_HOST("mp_boss_target") int host_mp_boss_target(int idx, int *out);
+
+int MpIsMob(int type); /* mobs.c */
 
 #define MP_BOSS_MAX 512
 /* Frames a mode change holds off states still in the mode left. */
@@ -90,6 +93,8 @@ static unsigned char s_seen[256];
 static unsigned char s_mode[256];
 static unsigned char s_left[256]; /* the mode before s_mode */
 static int s_change_at[256];
+static unsigned char s_first[256]; /* the mode a run of quick changes began in */
+static int s_first_at[256];
 static int s_got_at[256]; /* when another game last sent its state */
 static unsigned char s_in_step[256]; /* ... and it was taken */
 static int s_reloaded;    /* the level was loaded (again) since */
@@ -227,8 +232,11 @@ static void Apply(const BossDesc *d, Actor *a, int idx,
   int o = 8, k, n = NumPaths(d);
 
   s_in_step[idx] = 0;
-  if (in[2] != a->mode && in[2] == s_left[idx] &&
-      s_clock - s_change_at[idx] < MP_BOSS_AHEAD) {
+  if (in[2] != a->mode &&
+      ((in[2] == s_left[idx] &&
+        s_clock - s_change_at[idx] < MP_BOSS_AHEAD) ||
+       (in[2] == s_first[idx] &&
+        s_clock - s_first_at[idx] < MP_BOSS_AHEAD))) {
     return; /* from before a change this game just made */
   }
   if (d->gems != 0) {
@@ -291,6 +299,7 @@ static void Apply(const BossDesc *d, Actor *a, int idx,
 #define MP_NEAR_Z 0x1000  /* the one it sees when this close to it */
 
 static int s_swapped;
+static int s_mob; /* the actor that sees another dragon is no boss */
 static int s_seen_pos[3];
 static unsigned char s_spy_saved[MP_SPY_BYTES];
 static int s_cinematic_saved; /* g_nCinematicActive before the boss ran */
@@ -300,7 +309,7 @@ static int s_cinematic_saved; /* g_nCinematicActive before the boss ran */
 static int s_hidden_saved; /* g_nSpyroDrawSuppressed before the boss ran */
 static int s_hidden_seen;  /* and as he left it */
 
-/* Hook: the boss levels' actor loops, before each actor and after the last
+/* Hook: the levels' actor loops, before each actor and after the last
    (and actors.c before its own work). Puts the local dragon back. */
 void MpBossEnd(void) {
   unsigned char *spy = (unsigned char *)g_anSpyroWorldPos;
@@ -319,7 +328,7 @@ void MpBossEnd(void) {
   if (dx < 0) dx = -dx;
   if (dy < 0) dy = -dy;
   if (dz < 0) dz = -dz;
-  if (dx < MP_NEAR_XY && dy < MP_NEAR_XY && dz < MP_NEAR_Z) {
+  if (!s_mob && dx < MP_NEAR_XY && dy < MP_NEAR_XY && dz < MP_NEAR_Z) {
     /* Next to it: hit, pushed and filmed alike. */
     __builtin_memcpy(spy, s_spy_saved, 12);
     spy[MP_SPY_ROT] = s_spy_saved[MP_SPY_ROT];
@@ -331,14 +340,19 @@ void MpBossEnd(void) {
   }
 }
 
-/* Hook: the boss levels' actor loops, before each actor's update. */
-void MpBossBegin(Actor *a) {
+/* An enemy sees this game's dragon this near, whoever runs it. */
+#define MP_MOB_NEAR 0x800
+
+/* Hook: the levels' actor loops, before each actor's update. */
+void MpActorBegin(Actor *a) {
   unsigned char *spy = (unsigned char *)g_anSpyroWorldPos;
-  int seen[4];
+  int seen[4], mob;
 
   MpBossEnd();
   if (a < g_pActorListBase || a >= g_pActorPoolDynBase ||
-      a->mode >= ACTOR_MODE_DORMANT || FindBoss(a->type) == 0 ||
+      a->mode >= ACTOR_MODE_DORMANT ||
+      (!(mob = MpIsMob(a->type)) && FindBoss(a->type) == 0) ||
+      (mob && ApproxDist2D(&a->posX, g_anSpyroWorldPos) < MP_MOB_NEAR) ||
       !host_mp_boss_target((int)(a - g_pActorListBase), seen)) {
     return;
   }
@@ -353,6 +367,7 @@ void MpBossBegin(Actor *a) {
   __builtin_memcpy(spy, seen, 12);
   spy[MP_SPY_ROT] = ((const unsigned char *)seen)[MP_SPY_ROT];
   s_swapped = 1;
+  s_mob = mob;
 }
 
 /* Hook: each gameplay frame, after the actors' update (actors.c). */
@@ -383,8 +398,13 @@ void MpBossFrame(void) {
     }
     if (!s_seen[i]) {
       s_seen[i] = 1;
+      s_first_at[i] = s_clock - MP_BOSS_AHEAD;
       s_mode[i] = a->mode;
     } else if (a->mode != s_mode[i]) {
+      if (s_clock - s_first_at[i] >= MP_BOSS_AHEAD) {
+        s_first[i] = s_mode[i];
+        s_first_at[i] = s_clock;
+      }
       s_left[i] = s_mode[i];
       s_mode[i] = a->mode;
       s_change_at[i] = s_clock;

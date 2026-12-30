@@ -47,6 +47,10 @@
 #include "cd_stream.h"
 #include "hud_counter.h"
 
+#ifdef __psyz
+void MpActorBegin(Actor *actor); /* src/native/game/mp/boss.c */
+#endif
+
 /* ANIM_ADVANCE / ENTER_POSE (level_update_actors_macros.h) rate. */
 #define ANIM_RATE16 sixteen
 
@@ -108,6 +112,9 @@ void Level31_UpdateActors(void) {
   while (actor = *actorList++) {
     sixteen = 0x10;
 
+#ifdef __psyz
+    MpActorBegin(actor); /* src/native/game/mp/boss.c */
+#endif
     if (actor->mode >= ACTOR_MODE_DORMANT) {
       continue;
     }

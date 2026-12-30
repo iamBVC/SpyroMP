@@ -293,6 +293,12 @@ alive, everyone there respawns at the start of the level with 1 spare life.
 player back to the title screen; the pause menu closes for the others, who
 keep playing.
 
+**Enemies.** Each enemy is run by the game of the player nearest to it, and
+the others follow it: not only where it is, but what it is doing (asleep,
+charging, taking aim, how far along its path) and what it does next. Its
+defeat plays in every game. An enemy right next to your dragon sees your
+dragon, whoever runs it.
+
 **Bosses.** A boss goes after the nearest player: that player's game runs it
 and the others follow it move by move, so everyone sees the same fight and
 the same defeat. A player who hits the boss takes it over for a few seconds,
@@ -307,16 +313,17 @@ others, or respawns, finds the actors the group defeated in this visit of
 the level gone (after a few seconds, the pods Metalhead draws his power from
 included), and a boss at the point the group reached, or gone if it was
 defeated. If the player whose game runs the boss dies, another player's game
-goes on with the fight from there. A defeated enemy whose gems nobody has picked up yet leaves them
+goes on with the fight from there; the player who died finds the gates and
+fences the fight has opened still open. A defeated enemy whose gems nobody has picked up yet leaves them
 in every game, so anyone can pick them up; they then count for the group
 and go from the other games.
 
 **Doors, switches and moving scenery.** Doors, bridges and platforms that
 someone has opened or moved, and switches and other fixed props someone has
-set off (checkpoints included), are found that way by a player who joins or
+set off, are found that way by a player who joins or
 arrives later, and by one who was elsewhere when it happened (after a few
 seconds). A piece that was changed in more than one game is left as each
-game has it.
+game has it. Checkpoints are each player's own.
 
 **Things spawned during play.** The few things a level spawns while it runs
 that matter to the game are the same in every game: Blowhard's rim riders,
@@ -446,14 +453,23 @@ level = 63
   dragon's state block, the flame breath, health, lives and recent sound
   events. Other players are drawn by briefly swapping their state into the
   game's single Spyro record and calling the game's own drawing routines.
-  Shared progress is merged by the host from each player's own contributions,
-  so nothing is counted twice. Each enemy is simulated by the player nearest to
-  it and its state is sent to the others; hits and pickups travel as events.
+  Shared progress is the set of things taken in each level, and the counters
+  are worked out from it, so nothing is counted twice, not even a gem two
+  players touch at once. Each enemy is simulated by the player nearest to it
+  and its position, animation and inner state are sent to the others; hits and
+  pickups travel as events.
   The details are in the comments of `src/native/host/mp_net.c` and
   `src/native/game/mp/`.
 
 ## Known limitations
 
+- Saves made online with builds before network version 14 can hold more gems
+  and dragons than a level has. Each level's count puts itself right when you
+  enter that level while hosting or joined (flight levels at once).
+- An enemy too far from your dragon to be drawn does not play its defeat: it
+  is gone when you get there.
+- A lift that goes up and down on its own can be at a different point in each
+  game.
 - Of the actors spawned during play, only the kinds listed under "Things
   spawned during play" are shared; other spawns (shots, debris, effects)
   differ from game to game. A boulder or platform that another player's game
@@ -487,12 +503,15 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | Blowhard | his three phases, fought to defeat; the host, the client or both dying in the second one, with and without a checkpoint |
 | Jacques | tested through his phases |
 | Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
+| Enemies | their state compared once a second between two games in 11 levels, some on the simulated network: the same but for moments around a change |
+| Gems and dragons | three players taking the same ones at the same moment, also on the simulated network: counted once |
+| The balloon | taken by the host and by the client: the group arrives together |
+| Dying after a boss's first stage | tested against Toasty, Doctor Shemp, Blowhard and Metalhead: the fight goes on; not completed against Jacques and Gnasty Gnorc |
 | Autosave | tested alone and with two players |
 | Dropped gems | same place in every game: tested with two players in 8 levels, also on the simulated network, with a third joining after the drops, and after the player who dropped them left |
 | Voice chat | tested with a recorded voice; not with two real microphones |
 | Mouse buttons as controls | the settings are accepted; the clicks are not tested |
-| Boss fights played by hand by two people | not tested |
-| A whole game over a real internet connection | not tested |
+| Playing over a real internet connection | played by hand in the Artisans levels; the faults found there are fixed, and the fixes tested only on one PC |
 
 ### Test commands
 
@@ -504,7 +523,9 @@ before starting it; they last until that window is closed, or until
 | --- | --- |
 | `SPYROMP_NET_SIM=delay:jitter:loss` | every packet this game sends leaves DELAY ms late, give or take JITTER ms, and LOSS percent are dropped |
 | `SPYROMP_TEST_GEMS=1` | logs where every dropped gem is, every 150 frames |
-| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Blowhard's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it |
+| `SPYROMP_TEST_DUMP=MS` | every MS milliseconds of the PC's clock (whole seconds), logs where the dragon, the level's actors and its moving scenery are, the counters and the looping sounds: the same instants in every game on the PC, to compare them |
+| `SPYROMP_TEST_PICKUP=-SECONDS` | takes the nearest gem and frees a dragon at each multiple of SECONDS of the PC's clock |
+| `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Blowhard's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it. In the other levels, but for flight levels, it goes from one enemy to the next |
 
 For example, a host that beats Toasty on its own, over a slow network:
 

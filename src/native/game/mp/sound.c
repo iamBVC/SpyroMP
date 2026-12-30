@@ -10,6 +10,7 @@
 #include "funcs.h"
 #include "gamestate.h"
 #include "globals.h"
+#include "spyro_state.h"
 
 __attribute__((import_module("host"), import_name("mp_sound_out")))
 void host_mp_sound_out(unsigned int ev);
@@ -23,6 +24,7 @@ int host_mp_max_players(void);
 #define MP_MAX 16
 #define MP_SPYRO_ADDR 0x80078a58u
 #define MP_SPYRO_BYTES 0x2A4
+#define MP_SPY_STATE ((0x80078ad0 - 0x80078a58) / 4) /* g_nSpyroState */
 #define MP_REMOTE_WORDS ((0x2A4 + 0x138) / 4) /* host_mp_remote_block */
 /* Event kinds (the event is kind << 16 | sample id). */
 #define SND_PLAY 0
@@ -62,6 +64,11 @@ void MpOnStopSound(Actor *owner, int mode) {
       << 16);
 }
 
+static int HasLoop(int state) {
+  return state == SPYRO_ST_CHARGE || state == SPYRO_ST_GLIDE ||
+         state == SPYRO_ST_FLY || state == SPYRO_ST_SUPERCHARGE;
+}
+
 static void Silence(int slot) {
   if (s_sounding[slot]) {
     s_playing_remote = 1;
@@ -97,12 +104,20 @@ void MpTickRemoteSounds(void) {
       unsigned int kind = ev[k] >> 16, sample = ev[k] & 0xFFFF;
 
       if (kind == SND_PLAY) {
-        PlaySoundEffect(sample, v, SFX_MODE_3D, 0);
+        /* With a place for its row, as only then a looping sample is marked
+           as one: the stop below looks for that mark. */
+        PlaySoundEffect(sample, v, SFX_MODE_3D, &v->voiceRow);
         s_sounding[i] = 1;
       } else if (s_sounding[i]) {
         StopSoundVoicesByOwner(
             v, kind == SND_STOP_ALL ? VOICE_STOP_ALL : VOICE_STOP_LOOPING);
       }
+    }
+    /* A stop that never came (this game was in a menu or a scene for too
+       long, or the sounds were cut all at once there): only these states
+       have a looping sound (ChangeSpyroState). */
+    if (s_sounding[i] && !HasLoop(s_block[MP_SPY_STATE])) {
+      StopSoundVoicesByOwner(v, VOICE_STOP_LOOPING);
     }
     s_playing_remote = 0;
   }

@@ -22,7 +22,8 @@
  *                  lives u8, ping u16, name[24], len u16, block (zero-run
  *                  coded)
  *   BYE      both  id u8                          leaving
- *   PROGRESS c->h  key u32, own counters u16[90], len u16, flags (coded)
+ *   PROGRESS c->h  counters u16[90] (0 for a level not loaded here), len u16,
+ *                  flags (coded)
  *   AUTH     h->c  group level i16, counters u16[90], len u16, flags (coded)
  *   TRAVEL   c->h  level i16                      this player left for it
  *   ACTORS   both  id u8, level i16, n u8, n x 56-byte actor records
@@ -34,13 +35,14 @@
  * Player 0 is the host. A peer silent for MP_TIMEOUT_MS is dropped. This
  * file keeps winsock away from PsyZ's headers, whose u_long it redefines.
  *
- * Shared progress (gems, dragons, eggs, and the per-level kill bitmaps that
- * keep collected gems and beaten enemies gone): every player counts only what
- * it collects itself ("own" counters, which only grow) and sends them with
- * its whole bitmap; the host adds every player's own counters to its save as
- * it was when the session started, ORs the bitmaps, and sends the result
- * back. Each player takes the larger of its value and the host's, so a lost
- * or repeated packet never loses or double-counts anything.
+ * Shared progress: what counts is what was taken, not how often. The per-level
+ * kill bitmaps (one bit per gem, dragon and egg) and the flight levels'
+ * bonuses are ORed together by the host and sent back to everyone, and each
+ * game works out its counters from them (src/native/game/mp/progress.c knows
+ * what each bit of a level is worth once it has loaded it). So a gem two
+ * players pick up at once, or a packet that comes twice, counts once. For a
+ * level a game has not loaded, a client takes the host's counters, and the
+ * host the ones of a client that has been there.
  *
  * Levels: the host keeps the group's level. A player that leaves for another
  * level (a portal, a balloonist, going home) tells it, and every player in
@@ -65,10 +67,12 @@ typedef int mp_socket;
 #define mp_close close
 #endif
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <SDL3/SDL.h>
 
@@ -76,7 +80,7 @@ typedef int mp_socket;
 #include "native_host.h"
 #include "voice.h"
 
-#define MP_VERSION 12
+#define MP_VERSION 14
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -97,7 +101,6 @@ typedef int mp_socket;
 #define MP_PROGRESS_EVERY 15 /* VSyncs between progress packets */
 #define MP_TRAVEL_RETRY_MS 200
 #define MP_TRAVEL_GIVE_UP_MS 3000
-#define MP_MAX_CONTRIBUTORS 64
 #define MP_EVENT_RESEND_MS 300
 #define MP_ACTOR_FRESH 15   /* VSyncs a remote actor record is applied for */
 #define MP_ACTOR_REFRESH 30 /* VSyncs before an unchanged owned actor is resent */
@@ -119,6 +122,7 @@ typedef int mp_socket;
 #define ADDR_EGGS 0x80076fe8u          /* g_anLevelEggsRecovered[18] */
 #define ADDR_VISITED 0x80078e78u       /* g_abLevelVisitedFlag[36] */
 #define ADDR_EXITED 0x8007a6a8u        /* g_abLevelExited[36] */
+#define ADDR_BONUS 0x80078680u         /* g_abFlightBonusPaid[5 * 5] */
 #define ADDR_TOTAL_GEMS 0x80075860u    /* g_nTotalTreasureCollected */
 #define ADDR_TOTAL_DRAGONS 0x80075750u /* g_nTotalDragonsRescued */
 #define ADDR_TOTAL_EGGS 0x80075810u    /* g_nTotalEggsRecovered */
@@ -138,6 +142,7 @@ typedef int mp_socket;
 #define GS_LEVEL_LOAD 1
 #define GS_RESPAWN 4
 #define GS_GAME_OVER 5
+#define GS_ACTOR_CUTSCENE 12
 #define GS_TITLE 13
 
 /* The progress counters, one array: gems [0, 36), dragons [36, 72), eggs
@@ -152,7 +157,9 @@ enum {
   N_KILL_BYTES = 36 * 8 * 4,
   F_VISITED = N_KILL_BYTES,
   F_EXITED = F_VISITED + 36,
-  N_FLAG_BYTES = F_EXITED + 36,
+  F_BONUS = F_EXITED + 36,
+  N_BONUS = 25, /* flight levels' bonuses paid: 5 levels, 5 each */
+  N_FLAG_BYTES = F_BONUS + N_BONUS,
 };
 
 enum {
@@ -174,7 +181,8 @@ enum {
   PK_LEVEL,
   PK_SPAWNED,
   PK_VOICE,
-  PK_GEMS
+  PK_GEMS,
+  PK_MOBS
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
@@ -230,22 +238,14 @@ static Player players[MP_MAX_PLAYERS];
 static char status[128];
 
 /* Shared progress and levels (see the top of the file). */
-typedef struct Contributor {
-  uint32_t key; /* 0 = free */
-  uint16_t own[N_COUNTERS];
-} Contributor;
-
-static uint32_t my_key;           /* this run's contributor key */
 static int adopted;               /* progress is being shared */
-static int32_t seen[N_COUNTERS];  /* counters as last read or written */
-static uint16_t own[N_COUNTERS];  /* what this player collected itself */
 static int prev_gamestate = -1;
+static int prev_level;            /* travel(): the level a frame ago */
 static int group_level;           /* 0 until known */
 static int travel_target;         /* a level this player left for, unconfirmed */
 static uint64_t travel_since_ms, travel_sent_ms;
 /* Host only. */
-static int32_t base[N_COUNTERS];  /* its save when the session started */
-static Contributor contributors[MP_MAX_CONTRIBUTORS];
+static uint16_t client_counters[N_COUNTERS]; /* the largest its clients had */
 static unsigned char merged_flags[N_FLAG_BYTES];
 static int auth_now;              /* send AUTH this frame */
 /* Actors (see src/native/game/mp/actors.c). */
@@ -275,6 +275,22 @@ static struct {
 /* One not read in time (this game took the boss over just then) is no news
    any more once another player runs the boss again. */
 #define MP_BOSS_FRESH_MS 300
+/* The inner state of the enemies (src/native/game/mp/mobs.c), from the games
+   that run them: several to a packet, the latest per actor kept. */
+#define MP_MOB_MAX 255
+#define MP_MOB_FRESH_MS 300
+#define MP_MOB_PACKET 1300
+static struct {
+  int len; /* 0: none, or taken */
+  uint64_t ms;
+  unsigned char data[MP_MOB_MAX];
+} mob_in[256];
+static int mob_cursor;
+static unsigned char mob_out[MP_MOB_PACKET + 16];
+static int mob_out_len; /* 0: nothing waiting */
+static uint16_t mob_seq;
+static uint16_t mob_seq_in[MP_MAX_PLAYERS];
+static uint64_t mob_ms_in[MP_MAX_PLAYERS];
 static uint64_t claim_until[256];
 static unsigned char is_boss[256]; /* boss.c sends its state each frame */
 /* When each player's level was last loaded, as this game sees it: at once
@@ -753,6 +769,7 @@ static void read_flags(unsigned char *f) {
   memcpy(f, psx(ADDR_KILL_TABLE), N_KILL_BYTES);
   memcpy(f + F_VISITED, psx(ADDR_VISITED), 36);
   memcpy(f + F_EXITED, psx(ADDR_EXITED), 36);
+  memcpy(f + F_BONUS, psx(ADDR_BONUS), N_BONUS);
 }
 
 /* Sets counter I to V, moving its game-wide total by the same amount. */
@@ -763,11 +780,11 @@ static void set_counter(int i, int v) {
     write_int(counter_addr(i), v);
     write_int(total_addr(i), read_int(total_addr(i)) + (v - cur));
   }
-  seen[i] = v;
 }
 
-/* ORs F into the game's bitmaps and flags (EXACT: copies them, but still only
-   adds to the level being played). Another player's pickups in the level
+/* ORs F into the game's bitmaps and flags (EXACT: copies them, for a game
+   that joins; what it had picked up here for itself is then counted, and
+   there, again once it loads the level again). Another player's pickups in the level
    this one is in leave it at once. */
 static void apply_flags(const unsigned char *f, int exact) {
   unsigned char *kill = psx(ADDR_KILL_TABLE);
@@ -786,7 +803,7 @@ static void apply_flags(const unsigned char *f, int exact) {
 
     memcpy(&cur, kill + 4 * w, 4);
     memcpy(&add, f + 4 * w, 4);
-    next = exact && w / 8 != row ? add : cur | add;
+    next = exact ? add : cur | add;
     if (next == cur) {
       continue;
     }
@@ -806,20 +823,41 @@ static void apply_flags(const unsigned char *f, int exact) {
     visited[i] = exact ? f[F_VISITED + i] : (visited[i] | f[F_VISITED + i]);
     exited[i] = exact ? f[F_EXITED + i] : (exited[i] | f[F_EXITED + i]);
   }
+  for (int i = 0; i < N_BONUS; i++) {
+    unsigned char *paid = psx(ADDR_BONUS + (uint32_t)i);
+
+    *paid = exact ? f[F_BONUS + i] : (*paid | f[F_BONUS + i]);
+  }
 }
 
-/* Counts what this player collected since the last look into own[]. */
-static void track_own(void) {
-  for (int i = 0; i < N_COUNTERS; i++) {
-    int cur = read_int(counter_addr(i));
+/* What counter I is by the bits and bonuses taken, -1 when this game has not
+   loaded its level yet. */
+static int count_taken(int i) {
+  int what = i < C_DRAGONS ? 0 : i < C_EGGS ? 1 : 2;
+  int row = i - (what == 0 ? C_GEMS : what == 1 ? C_DRAGONS : C_EGGS);
 
-    if (cur > seen[i]) {
-      own[i] = (uint16_t)(own[i] + (cur - seen[i]));
-      printf("mp: +%d %s in level slot %d\n", cur - seen[i],
-             i < C_DRAGONS ? "gems" : i < C_EGGS ? "dragons" : "eggs",
-             i < C_DRAGONS ? i : i < C_EGGS ? i - C_DRAGONS : i - C_EGGS);
+  return (int)w2c_spyro_native_mp_count(native_instance(), (u32)row, (u32)what);
+}
+
+/* Sets the counters: by what was taken where this game knows it, and by
+   OTHERS (the host's word, or its clients') elsewhere. */
+static void set_counters(const uint16_t *others) {
+  for (int i = 0; i < N_COUNTERS; i++) {
+    int v = count_taken(i), cur = read_int(counter_addr(i));
+
+    if (v < 0) {
+      v = mode == MODE_HOST && others[i] < cur ? cur : others[i];
     }
-    seen[i] = cur; /* a drop (a save loaded) is not anybody's pickup */
+    if (v != cur) {
+      int row = i < C_DRAGONS ? i : i < C_EGGS ? i - C_DRAGONS : i - C_EGGS;
+
+      if (v < cur) {
+        printf("mp: %d %s in level slot %d, not %d\n", v,
+               i < C_DRAGONS ? "gems" : i < C_EGGS ? "dragons" : "eggs", row,
+               cur);
+      }
+      set_counter(i, v);
+    }
   }
 }
 
@@ -833,38 +871,6 @@ static int valid_level(int level) {
 static int in_game(int gs) {
   return gs != GS_TITLE && gs >= 0 && gs <= 15 &&
          valid_level(read_int(ADDR_LEVEL));
-}
-
-static Contributor *contributor(uint32_t key) {
-  Contributor *free_slot = NULL;
-
-  for (int i = 0; i < MP_MAX_CONTRIBUTORS; i++) {
-    if (contributors[i].key == key) {
-      return &contributors[i];
-    }
-    if (contributors[i].key == 0 && free_slot == NULL) {
-      free_slot = &contributors[i];
-    }
-  }
-  if (free_slot != NULL) {
-    memset(free_slot, 0, sizeof(*free_slot));
-    free_slot->key = key;
-  }
-  return free_slot;
-}
-
-/* Host: the group's counters, its save plus everybody's pickups. */
-static void host_totals(uint16_t *t) {
-  for (int i = 0; i < N_COUNTERS; i++) {
-    int v = base[i];
-
-    for (int k = 0; k < MP_MAX_CONTRIBUTORS; k++) {
-      if (contributors[k].key != 0) {
-        v += contributors[k].own[i];
-      }
-    }
-    t[i] = (uint16_t)(v < 0 ? 0 : v > 0xffff ? 0xffff : v);
-  }
 }
 
 /* Counters then the coded flags, after the header and FIRST bytes. */
@@ -906,7 +912,9 @@ static void send_auth_to(const struct sockaddr_in *to) {
 
   memcpy(buf + o, &gl, 2);
   o += 2;
-  host_totals(t);
+  for (int i = 0; i < N_COUNTERS; i++) {
+    t[i] = (uint16_t)read_int(counter_addr(i));
+  }
   o = put_progress(buf, o, t, merged_flags);
   if (o > 0) {
     send_to(to, buf, o);
@@ -915,20 +923,14 @@ static void send_auth_to(const struct sockaddr_in *to) {
 
 /* Host, each frame once the session's progress exists. */
 static void host_progress(int gs) {
-  uint16_t t[N_COUNTERS];
   unsigned char f[N_FLAG_BYTES];
-  Contributor *me;
 
   if (!adopted) {
     if (gs != GS_GAMEPLAY || !in_game(gs)) {
       return;
     }
     /* The session starts from the host's save as it is now. */
-    for (int i = 0; i < N_COUNTERS; i++) {
-      base[i] = seen[i] = read_int(counter_addr(i));
-    }
-    memset(own, 0, sizeof(own));
-    memset(contributors, 0, sizeof(contributors));
+    memset(client_counters, 0, sizeof(client_counters));
     read_flags(merged_flags);
     group_level = read_int(ADDR_LEVEL);
     adopted = 1;
@@ -938,22 +940,12 @@ static void host_progress(int gs) {
   if (!in_game(gs)) {
     return;
   }
-  track_own();
-  me = contributor(my_key);
-  if (me != NULL) {
-    memcpy(me->own, own, sizeof(own));
-  }
   read_flags(f);
   for (int i = 0; i < N_FLAG_BYTES; i++) {
     merged_flags[i] |= f[i];
   }
-  host_totals(t);
-  for (int i = 0; i < N_COUNTERS; i++) {
-    if (t[i] > read_int(counter_addr(i))) {
-      set_counter(i, t[i]);
-    }
-  }
   apply_flags(merged_flags, 0);
+  set_counters(client_counters);
   if (auth_now || frame_count % MP_PROGRESS_EVERY == 0) {
     for (int i = 1; i < MP_MAX_PLAYERS; i++) {
       if (players[i].used) {
@@ -978,11 +970,8 @@ static void client_progress(int gs) {
       return;
     }
     /* Joining takes the host's progress in place of this player's own. */
-    for (int i = 0; i < N_COUNTERS; i++) {
-      set_counter(i, auth_counters[i]);
-    }
     apply_flags(auth_flags, 1);
-    memset(own, 0, sizeof(own));
+    set_counters(auth_counters);
     adopted = 1;
     printf("mp: took the host's progress\n");
     /* ... and keeps it on this player's own (multiplayer) card. */
@@ -992,19 +981,19 @@ static void client_progress(int gs) {
       printf("mp: could not save the group's progress on the card\n");
     }
   }
-  track_own();
-  for (int i = 0; i < N_COUNTERS; i++) {
-    if (auth_counters[i] > read_int(counter_addr(i))) {
-      set_counter(i, auth_counters[i]);
-    }
-  }
   apply_flags(auth_flags, 0);
+  set_counters(auth_counters);
   if (frame_count % MP_PROGRESS_EVERY == 0) {
+    uint16_t c[N_COUNTERS];
+
+    for (int i = 0; i < N_COUNTERS; i++) {
+      int v = count_taken(i);
+
+      c[i] = (uint16_t)(v < 0 ? 0 : v);
+    }
     o = put_header(buf, PK_PROGRESS);
-    memcpy(buf + o, &my_key, 4);
-    o += 4;
     read_flags(f);
-    o = put_progress(buf, o, own, f);
+    o = put_progress(buf, o, c, f);
     if (o > 0) {
       send_to(&host_addr, buf, o);
     }
@@ -1019,10 +1008,18 @@ static void travel(int gs) {
 
   if (!adopted) {
     prev_gamestate = gs;
+    prev_level = active;
     return;
   }
-  if (gs == GS_LEVEL_LOAD && prev_gamestate != GS_LEVEL_LOAD &&
-      next != active && valid_level(next) && next != group_level) {
+  /* The balloon loads the next world behind its own scene, without the
+     gamestate a portal goes through. */
+  if (gs == GS_ACTOR_CUTSCENE && active != prev_level) {
+    next = active;
+  }
+  if (((gs == GS_LEVEL_LOAD && prev_gamestate != GS_LEVEL_LOAD &&
+        next != active) ||
+       (gs == GS_ACTOR_CUTSCENE && active != prev_level)) &&
+      valid_level(next) && next != group_level) {
     printf("mp: leaving for level %d\n", next);
     if (mode == MODE_HOST) {
       group_level = next;
@@ -1034,6 +1031,7 @@ static void travel(int gs) {
     }
   }
   prev_gamestate = gs;
+  prev_level = active;
   if (travel_target != 0) {
     if (group_level == travel_target ||
         now - travel_since_ms > MP_TRAVEL_GIVE_UP_MS) {
@@ -1158,6 +1156,10 @@ static void actor_reset(int level) {
   memset(remote_frame, 0, sizeof(remote_frame));
   memset(claim_until, 0, sizeof(claim_until));
   memset(is_boss, 0, sizeof(is_boss));
+  for (int i = 0; i < 256; i++) {
+    mob_in[i].len = 0;
+  }
+  mob_out_len = 0;
   for (int k = 0; k < MP_BOSS_SLOTS; k++) {
     boss_in[k].idx = -1;
     boss_in[k].fresh = 0;
@@ -1263,8 +1265,8 @@ static void update_owners(int n) {
       double dx = px[k] - ax, dy = py[k] - ay, dz = pz[k] - az;
       double d = dx * dx + dy * dy + dz * dz;
 
-      if (is_boss[i] && n_settled > 0 && !settled[k]) {
-        continue; /* just loaded the level: the others know the fight */
+      if (n_settled > 0 && !settled[k]) {
+        continue; /* just loaded the level: the others know how it stands */
       }
       if (best < 0 || d < best_d) {
         best = ids[k];
@@ -1442,6 +1444,8 @@ static void add_event(int kind, int idx, uint32_t bits) {
 }
 
 /* Each frame in gameplay: owners, then this game's actors and events out. */
+static void flush_mobs(void);
+
 static void actors_frame(int gs) {
   unsigned char buf[MP_PACKET_MAX];
   int level = read_int(ADDR_LEVEL), n, o, count, may_run;
@@ -1476,6 +1480,7 @@ static void actors_frame(int gs) {
     }
     send_all(buf, o);
   }
+  flush_mobs(); /* after the hits that changed them */
   loaded_frame();
   if (gs != GS_GAMEPLAY) {
     return;
@@ -1603,6 +1608,90 @@ void mp_boss_out(int idx, const void *data, int len) {
   o += 2;
   memcpy(buf + o, data, (size_t)len);
   send_all(buf, o + len);
+}
+
+static void flush_mobs(void) {
+  if (mob_out_len > 0) {
+    send_all(mob_out, mob_out_len);
+    mob_out_len = 0;
+  }
+}
+
+int mp_mob_out(int idx, const void *data, int len) {
+  int16_t lv = (int16_t)read_int(ADDR_LEVEL);
+
+  if (mode == MODE_OFF || my_id < 0 || idx < 0 || idx >= MP_MAX_ACTORS ||
+      (owner[idx] != my_id && owner[idx] >= 0) || len <= 0 ||
+      len > MP_MOB_MAX ||
+      lv != actor_level || !may_run_boss()) {
+    return 0;
+  }
+  if (mob_out_len + 2 + len > MP_MOB_PACKET) {
+    flush_mobs();
+  }
+  if (mob_out_len == 0) {
+    int o = put_header(mob_out, PK_MOBS);
+
+    mob_out[o++] = (unsigned char)my_id;
+    memcpy(mob_out + o, &lv, 2);
+    mob_seq++;
+    memcpy(mob_out + o + 2, &mob_seq, 2);
+    mob_out_len = o + 4;
+  }
+  mob_out[mob_out_len] = (unsigned char)idx;
+  mob_out[mob_out_len + 1] = (unsigned char)len;
+  memcpy(mob_out + mob_out_len + 2, data, (size_t)len);
+  mob_out_len += 2 + len;
+  return 1;
+}
+
+static void take_mobs(const unsigned char *buf, int len) {
+  int sender = buf[6], o = 11;
+  uint64_t now = now_ms();
+  uint16_t seq;
+
+  if (!packet_level_ok(buf, len) || len < 11 || sender == my_id ||
+      sender >= MP_MAX_PLAYERS) {
+    return;
+  }
+  memcpy(&seq, buf + 9, 2);
+  if (now - mob_ms_in[sender] < 1000 &&
+      (int16_t)(seq - mob_seq_in[sender]) <= 0) {
+    return; /* overtaken on the way */
+  }
+  mob_seq_in[sender] = seq;
+  mob_ms_in[sender] = now;
+  while (o + 2 <= len) {
+    int idx = buf[o], n = buf[o + 1];
+
+    if (n == 0 || o + 2 + n > len) {
+      return;
+    }
+    if (owner[idx] != my_id) {
+      mob_in[idx].len = n;
+      mob_in[idx].ms = now;
+      memcpy(mob_in[idx].data, buf + o + 2, (size_t)n);
+    }
+    o += 2 + n;
+  }
+}
+
+int mp_mob_in(int *idx, void *dst, int max) {
+  if (mode != MODE_OFF && my_id >= 0 && actor_level == read_int(ADDR_LEVEL)) {
+    while (mob_cursor < 256) {
+      int i = mob_cursor++, n = mob_in[i].len;
+
+      mob_in[i].len = 0;
+      if (n > 0 && n <= max && owner[i] != my_id &&
+          now_ms() - mob_in[i].ms <= MP_MOB_FRESH_MS) {
+        *idx = i;
+        memcpy(dst, mob_in[i].data, (size_t)n);
+        return n;
+      }
+    }
+  }
+  mob_cursor = 0;
+  return 0;
 }
 
 int mp_boss_target(int idx, int *out) {
@@ -2203,12 +2292,15 @@ static void host_packet(const unsigned char *buf, int len,
   case PK_LEVEL:
   case PK_SPAWNED:
   case PK_GEMS:
+  case PK_MOBS:
     if (id < 0 || len < 10 || buf[6] != id) {
       return;
     }
     relay(id, buf, len);
     if (buf[5] == PK_GEMS) {
       take_gems(buf, len);
+    } else if (buf[5] == PK_MOBS) {
+      take_mobs(buf, len);
     } else if (buf[5] == PK_SPAWNED) {
       take_spawned(buf, len);
     } else if (buf[5] == PK_LEVEL) {
@@ -2231,19 +2323,15 @@ static void host_packet(const unsigned char *buf, int len,
     take_voice(buf, len);
     break;
   case PK_PROGRESS: {
-    uint32_t key;
     uint16_t c[N_COUNTERS];
     static unsigned char f[N_FLAG_BYTES];
-    Contributor *k;
 
-    if (id < 0 || !adopted || len < 10 ||
-        (memcpy(&key, buf + 6, 4), !get_progress(buf, len, 10, c, f)) ||
-        key == 0 || (k = contributor(key)) == NULL) {
+    if (id < 0 || !adopted || !get_progress(buf, len, 6, c, f)) {
       return;
     }
     for (int i = 0; i < N_COUNTERS; i++) {
-      if (c[i] > k->own[i]) {
-        k->own[i] = c[i];
+      if (c[i] > client_counters[i]) {
+        client_counters[i] = c[i];
       }
     }
     for (int i = 0; i < N_FLAG_BYTES; i++) {
@@ -2352,6 +2440,11 @@ static void client_packet(const unsigned char *buf, int len,
     break;
   case PK_FLIGHT:
     take_flight(buf, len);
+    break;
+  case PK_MOBS:
+    if (len >= 11) {
+      take_mobs(buf, len);
+    }
     break;
   case PK_BOSS:
     if (len >= 10) {
@@ -2463,8 +2556,6 @@ void mp_init(int m, const char *address, int port, const char *name) {
     memset(my_build, 0, sizeof(my_build));
     strncpy(my_build, getenv("SPYROMP_TEST_BUILD"), MP_BUILD_LEN);
   }
-  my_key = (uint32_t)SDL_GetPerformanceCounter() ^ (uint32_t)(uintptr_t)&my_key;
-  my_key = my_key * 2654435761u | 1u;
   sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (sock == MP_BAD_SOCKET) {
     fprintf(stderr, "mp: no UDP socket\n");
@@ -2514,6 +2605,73 @@ void mp_init(int m, const char *address, int port, const char *name) {
 }
 
 int mp_active(void) { return mode != MODE_OFF; }
+
+/* Test: SPYROMP_TEST_DUMP=MS prints the loaded actors and the moving scenery
+   at every multiple of MS on the PC's clock, the same instants in every game
+   on this PC, to compare them. */
+static void test_dump(int gs) {
+  static int every = -1;
+  static uint64_t last;
+  uint64_t t;
+
+  if (every < 0) {
+    const char *v = getenv("SPYROMP_TEST_DUMP");
+
+    every = v != NULL ? atoi(v) : 0;
+  }
+  if (every <= 0 || gs != GS_GAMEPLAY) {
+    return;
+  }
+  t = (uint64_t)time(NULL) * 1000 / (uint64_t)every;
+  if (t == last) {
+    return;
+  }
+  last = t;
+  t %= 100000;
+  {
+    int row = read_int(ADDR_LEVEL_INDEX);
+
+    if (row >= 0 && row < N_LEVELS) {
+      printf("D %d G %d %d %d of %d %d\n", (int)t, row,
+             read_int(counter_addr(C_GEMS + row)),
+             read_int(counter_addr(C_DRAGONS + row)), read_int(ADDR_TOTAL_GEMS),
+             read_int(ADDR_TOTAL_DRAGONS));
+    }
+  }
+  printf("D %d S %d %d %d\n", (int)t, read_int(ADDR_SPYRO_BLOCK),
+         read_int(ADDR_SPYRO_BLOCK + 4), read_int(ADDR_SPYRO_BLOCK + 8));
+  for (int i = 0, n = actor_count(); i < n; i++) {
+    const unsigned char *a = psx(actor_addr(i));
+    int p[3];
+    short type;
+
+    memcpy(&type, a + 0x36, 2);
+    memcpy(p, a + 0x0C, 12);
+    printf("D %d A %d %d %d %d %d %d %d %d %d\n", (int)t, i, type, a[0x48],
+           a[0x49], p[0], p[1], p[2], owner[i], a[0x3D]);
+  }
+  {
+    int n = 0;
+
+    for (int i = 0; i < 24; i++) { /* g_aSpuVoiceRows */
+      unsigned short flags;
+
+      memcpy(&flags, psx(0x80075f30u + 0x1Cu * (uint32_t)i + 0x0Eu), 2);
+      n += (flags & 0x101) == 0x101; /* in use, looping */
+    }
+    printf("D %d V %d\n", (int)t, n);
+  }
+  for (int k = 0; k < 9; k++) {
+    int n = read_int(0x80078560u + 8u * (uint32_t)k);
+    uint32_t list = (uint32_t)read_int(0x80078564u + 8u * (uint32_t)k);
+
+    for (int i = 0; i < n && n < 1024 && list != 0; i++) {
+      const unsigned char *e = psx((uint32_t)read_int(list + 4u * (uint32_t)i));
+
+      printf("D %d C %d %d %d %d\n", (int)t, k, i, e[1], e[2]);
+    }
+  }
+}
 
 void mp_frame(void) {
   unsigned char buf[MP_PACKET_MAX];
@@ -2604,12 +2762,26 @@ void mp_frame(void) {
 
   if (my_id >= 0) {
     int gs = read_int(ADDR_GAMESTATE);
-    static int test_pickup = -1; /* SPYROMP_TEST_PICKUP: the VSync to pick up at */
+    static int test_pickup = INT_MIN; /* SPYROMP_TEST_PICKUP: the VSync to pick
+                                         up at, or -SECONDS */
 
-    if (test_pickup < 0) {
+    if (test_pickup == INT_MIN) {
       const char *v = getenv("SPYROMP_TEST_PICKUP");
 
       test_pickup = v != NULL ? atoi(v) : 0;
+    }
+    if (test_pickup < 0 && gs == GS_GAMEPLAY && native_frames_run() > 600) {
+      /* At each multiple of that many seconds of the PC's clock: the same gem
+         and dragon in every game on it, at the same moment. */
+      static int last;
+      int t = (int)(time(NULL) % 1000000) / -test_pickup;
+
+      if (last != 0 && t != last) {
+        printf("mp: test pickup of gem %d, dragon %d\n",
+               (int)w2c_spyro_native_mp_test_pickup(native_instance()),
+               (int)w2c_spyro_native_mp_test_dragon(native_instance()));
+      }
+      last = t;
     }
     if (test_pickup > 0 && native_frames_run() >= test_pickup && gs == GS_GAMEPLAY) {
       printf("mp: test pickup of gem %d\n",
@@ -2875,6 +3047,7 @@ void mp_frame(void) {
       }
     }
 
+    test_dump(gs);
     if (gs == GS_TITLE && adopted) {
       adopted = 0; /* a new game or another save: start sharing again */
       printf("mp: back on the title screen\n");

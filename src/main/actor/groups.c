@@ -305,9 +305,17 @@ struct SampleBankRef {
    committed-kill bitmap (by 0x58-byte pool index when the pointer is in the
    live pool, else by its +0x56 id byte) and in the per-level kill bitmap, then
    play the level's pickup sound on the actor. */
+#ifdef __psyz
+int MpGemValue(int value, const Actor *a); /* src/native/game/mp/progress.c */
+#endif
+
 void CommitActorKillGems(int value, Actor *actor) {
   int id;
   int word;
+
+#ifdef __psyz
+  value = MpGemValue(value, actor);
+#endif
 
   if (value != 0) {
     int *gems;

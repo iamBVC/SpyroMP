@@ -42,7 +42,7 @@
 #include "cd_stream.h"
 #include "hud_counter.h"
 #ifdef __psyz
-void MpBossBegin(Actor *actor);
+void MpActorBegin(Actor *actor);
 #endif
 
 /* ANIM_ADVANCE / ENTER_POSE (level_update_actors_macros.h) rate. */
@@ -106,7 +106,7 @@ void Level28_UpdateActors(void) {
   /* Visit every actor on the list; dormant ones (state >= 0x80) are skipped. */
   while (actor = *actorList++) {
 #ifdef __psyz
-    MpBossBegin(actor); /* src/native/game/mp/boss.c */
+    MpActorBegin(actor); /* src/native/game/mp/boss.c */
 #endif
     sixteen = 0x10;
     oneq = 1;

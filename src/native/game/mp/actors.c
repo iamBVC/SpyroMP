@@ -51,6 +51,7 @@ int MpIsBoss(const Actor *a);   /* boss.c */
 void MpClaimBoss(int idx);      /* boss.c */
 int MpBossInStep(int idx);      /* boss.c */
 void MpBossFrame(void);         /* boss.c */
+void MpSyncMobs(void);          /* mobs.c */
 void MpBossEnd(void);           /* boss.c */
 void MpSyncKills(void);         /* kills.c */
 void MpSyncLevel(void);         /* level_state.c */
@@ -58,6 +59,7 @@ void MpSyncSpawned(void);       /* spawned.c */
 void MpSyncGems(void);          /* gems.c */
 void MpGemHit(int idx, int mine); /* gems.c */
 void MpTestFlames(void);        /* kills.c */
+int MpGemTaken(const Actor *a); /* progress.c */
 
 /* The hit bits a game shares for an actor: its dragon's, and for
    Metalhead's pods the blasts too (his own shots break them). */
@@ -90,6 +92,19 @@ void MpAfterActorsUpdate(void) {
     for (a = g_pActorPoolDynBase; a->mode != ACTOR_MODE_END; a++) {
       if (a->mode < ACTOR_MODE_DORMANT && IsGem(a) &&
           a->poolIndex == (unsigned char)pools[i]) {
+        g_pfnLevelEmitParticles(6, EMIT_ACTOR_SPARK, a,
+                                g_adwActorBurstColors[a->type]);
+        DespawnActorRecord(a);
+      }
+    }
+  }
+  /* And the ones left of a gem the group has: dropped here once another
+     player had picked up its own copy. */
+  {
+    Actor *a;
+
+    for (a = g_pActorPoolDynBase; a->mode != ACTOR_MODE_END; a++) {
+      if (a->mode < ACTOR_MODE_DORMANT && IsGem(a) && MpGemTaken(a)) {
         g_pfnLevelEmitParticles(6, EMIT_ACTOR_SPARK, a,
                                 g_adwActorBurstColors[a->type]);
         DespawnActorRecord(a);
@@ -139,16 +154,12 @@ void MpAfterActorsUpdate(void) {
     }
   } while (n == MP_BATCH);
   MpBossFrame();
+  MpSyncMobs();
   MpSyncKills();
   MpSyncLevel();
   MpSyncSpawned();
   MpSyncGems();
 }
-
-/* Egg thieves this player's dragon hit, by actor index: the frame (of
-   s_egg_clock) it happened, 0 for none. See MpCheckEggs. */
-static int s_thief_hit[256];
-static int s_egg_clock;
 
 /* Hook: after TickSpyroGameplayFrame, in gameplay. */
 void MpAfterSpyroTick(void) {
@@ -180,9 +191,6 @@ void MpAfterSpyroTick(void) {
       if ((a->flags & ACTOR_HIT_BY_SPYRO) != 0 && MpIsBoss(a)) {
         MpClaimBoss(i); /* this game judges its own dragon's hit */
       }
-      if (a->type == ACTOR_TYPE_EGG_THIEF) {
-        s_thief_hit[i] = s_egg_clock + 1;
-      }
     }
     reported[i] = bits != 0;
   }
@@ -210,55 +218,6 @@ void MpOnPickup(Actor *a) {
   if (a >= g_pActorPoolDynBase && IsGem(a) && host_mp_active()) {
     host_mp_pickup_out(a->poolIndex);
   }
-}
-
-/* An egg comes back in every game, as the thief's hit is everyone's, but it
-   counts for the player who caught the thief: shared progress brings it to
-   the others (as for a freed dragon). Called each gameplay frame after the
-   actors' update (scenes.c): an egg counted here that this player's dragon
-   did not win (no thief it hit in the last MP_EGG_WINDOW frames) is taken
-   back before the progress sharing sees it. */
-#define MP_EGG_WINDOW (20 * 60)
-void MpCheckEggs(void) {
-  static int last[18], last_total = -1, level = -1;
-  int i;
-
-  s_egg_clock++;
-  if (level != g_nActiveLevelId || last_total < 0 ||
-      g_nTotalEggsRecovered < last_total || !host_mp_active()) {
-    level = g_nActiveLevelId;
-    for (i = 0; i < 18; i++) {
-      last[i] = g_anLevelEggsRecovered[i];
-    }
-    last_total = g_nTotalEggsRecovered;
-    if (level != g_nActiveLevelId) {
-      for (i = 0; i < 256; i++) {
-        s_thief_hit[i] = 0;
-      }
-    }
-    return;
-  }
-  for (i = 0; i < 18; i++) {
-    while (g_anLevelEggsRecovered[i] > last[i]) {
-      int t, won = 0;
-
-      for (t = 0; t < 256; t++) {
-        if (s_thief_hit[t] != 0 && s_egg_clock - s_thief_hit[t] < MP_EGG_WINDOW) {
-          s_thief_hit[t] = 0; /* this one's egg */
-          won = 1;
-          break;
-        }
-      }
-      if (won) {
-        last[i]++;
-      } else {
-        g_anLevelEggsRecovered[i]--;
-        g_nTotalEggsRecovered--;
-      }
-    }
-    last[i] = g_anLevelEggsRecovered[i];
-  }
-  last_total = g_nTotalEggsRecovered;
 }
 
 /* Test hook (SPYROMP_TEST_SCENE=frame:11:0): flames the level's first egg

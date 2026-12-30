@@ -19,6 +19,134 @@
 #include "save_game.h"
 
 void MpRemoteRescue(int idx); /* scenes.c */
+void MpMeasureMobs(void);     /* mobs.c */
+__attribute__((import_module("host"), import_name("mp_active"))) int
+host_mp_active(void);
+int printf(const char *fmt, ...);
+extern int g_anFlightCourseBonusTable[];
+
+/* --- what each kill-table bit is worth ----------------------------------- */
+
+#define N_ROWS 36
+#define WORTH_DRAGON 0xFE
+#define WORTH_EGG 0xFF
+#define MAX_BITS 256
+
+/* Per level (g_nLevelIndex) and bit: the gems it counts for, or a dragon or
+   an egg. A level's row is filled the first time this game loads it. */
+static unsigned char s_worth[N_ROWS][MAX_BITS];
+static unsigned char s_have[N_ROWS];
+
+static int GemWorth(int type) {
+  switch (type) {
+  case ACTOR_TYPE_GEM_1: return 1;
+  case ACTOR_TYPE_GEM_2: return 2;
+  case ACTOR_TYPE_GEM_5: return 5;
+  case ACTOR_TYPE_GEM_10: return 10;
+  case ACTOR_TYPE_GEM_25: return 25;
+  }
+  return 0;
+}
+
+/* Hook: BuildLoadedLevelRuntime, with the level's actors as they are on the
+   disc, before the ones taken already go. */
+void MpScanLevel(void) {
+  int row = g_nLevelIndex, i, sum[3] = {0, 0, 0};
+  Actor *a;
+
+  MpMeasureMobs();
+  if (row < 0 || row >= N_ROWS || !host_mp_active() || s_have[row]) {
+    return;
+  }
+  for (i = 0, a = g_pActorListBase; i < MAX_BITS && a->mode != ACTOR_MODE_END;
+       i++, a++) {
+    int w = GemWorth(a->type);
+
+    if (w == 0) {
+      w = GemWorth(a->dropKind & 0x7F);
+    }
+    sum[0] += w;
+    if (a->type == ACTOR_TYPE_DRAGON_STATUE) {
+      w = WORTH_DRAGON;
+      sum[1]++;
+    } else if (a->type == ACTOR_TYPE_EGG_THIEF) {
+      w = WORTH_EGG;
+      sum[2]++;
+    }
+    s_worth[row][i] = (unsigned char)w;
+  }
+  s_have[row] = 1;
+  printf("mp: level slot %d holds %d gems, %d dragons, %d eggs\n", row, sum[0],
+         sum[1], sum[2]);
+}
+
+/* Called by the host each frame: how many gems (WHAT 0), dragons (1) or eggs
+   (2) the group has taken in level slot ROW, by its kill bits; for a flight
+   level, by its bonuses. -1 when this game has not loaded that level. */
+__attribute__((export_name("native_mp_count"))) int native_mp_count(int row,
+                                                                    int what) {
+  const int *bits = &g_anLevelKillBitmapTable[row * 8];
+  int i, n = 0;
+
+  if (row % 6 == 5 && row / 6 < 5) {
+    for (i = 0; i < 5 && what == 0; i++) {
+      if (g_abFlightBonusPaid[row / 6 * 5 + i] != 0) {
+        n += g_anFlightCourseBonusTable[row / 6 * 5 + i];
+      }
+    }
+    return n;
+  }
+  if (!s_have[row]) {
+    return -1;
+  }
+  for (i = 0; i < MAX_BITS; i++) {
+    int w = s_worth[row][i];
+
+    if (w == 0 || (bits[i >> 5] >> (i & 31) & 1) == 0) {
+      continue;
+    }
+    if (what == 0) {
+      n += w < WORTH_DRAGON ? w : 0;
+    } else {
+      n += w == (what == 1 ? WORTH_DRAGON : WORTH_EGG);
+    }
+  }
+  return n;
+}
+
+/* The kill-table bit a gem or an actor counts by. */
+static int BitOf(const Actor *a) {
+  return a >= g_pActorListBase && a < g_pActorPoolDynBase
+             ? a - g_pActorListBase
+             : a->poolIndex;
+}
+
+/* Hook: CommitActorKillGems, a pickup of VALUE gems: 0 when the group has
+   that gem already (another player was first). */
+int MpGemValue(int value, const Actor *a) {
+  int bit = BitOf(a), row = g_nLevelIndex;
+
+  if (value == 0 || !host_mp_active() || bit < 0 || bit >= MAX_BITS) {
+    return value;
+  }
+  if (g_anLevelKillBitmapTable[row * 8 + (bit >> 5)] >> (bit & 31) & 1) {
+    printf("mp: gem %d (%d) was taken already\n", bit, value);
+    return 0;
+  }
+  if (s_have[row] && s_worth[row][bit] != value) {
+    printf("mp: gem %d is worth %d, not the %d of the level's\n", bit, value,
+           s_worth[row][bit]);
+  }
+  return value;
+}
+
+/* Used by actors.c: a dropped gem the group has already. */
+int MpGemTaken(const Actor *a) {
+  int bit = BitOf(a);
+
+  return g_anLevelKillBitmapTable[g_nLevelIndex * 8 + (bit >> 5)] >>
+             (bit & 31) & 1;
+}
 
 /* Called by the host for each kill-bitmap bit of the current level that
    another player set. Despawns loaded actor IDX when it is a gem still in

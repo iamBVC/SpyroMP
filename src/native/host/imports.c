@@ -436,6 +436,22 @@ void w2c_host_mp_boss_out(struct w2c_host *h, u32 idx, u32 data, u32 len) {
   }
 }
 
+u32 w2c_host_mp_mob_out(struct w2c_host *h, u32 idx, u32 data, u32 len) {
+  (void)h;
+  return len <= 255 ? (u32)mp_mob_out((int)idx, PTR(data), (int)len) : 0;
+}
+
+u32 w2c_host_mp_mob_in(struct w2c_host *h, u32 idx_out, u32 buf, u32 max) {
+  int idx = -1, n;
+
+  (void)h;
+  n = mp_mob_in(&idx, PTR(buf), (int)max);
+  if (n > 0) {
+    ((u32 *)PTR(idx_out))[0] = (u32)idx;
+  }
+  return (u32)n;
+}
+
 u32 w2c_host_mp_boss_target(struct w2c_host *h, u32 idx, u32 out) {
   (void)h;
   return (u32)mp_boss_target((int)idx, (int *)PTR(out));

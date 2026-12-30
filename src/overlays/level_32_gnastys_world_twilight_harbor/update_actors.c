@@ -38,6 +38,10 @@
 #include "cd_stream.h"
 #include "hud_counter.h"
 
+#ifdef __psyz
+void MpActorBegin(Actor *actor); /* src/native/game/mp/boss.c */
+#endif
+
 /* Surface normal produced by the collision probes. */
 extern int g_nCollisionHitNormalX; /* g_anCollisionHitNormal[0] */
 
@@ -98,6 +102,9 @@ void Level32_UpdateActors(void) {
     sixteen = 0x10;
     spy = (SpyroObj *)&g_anSpyroWorldPos;
 
+#ifdef __psyz
+    MpActorBegin(actor); /* src/native/game/mp/boss.c */
+#endif
     if (actor->mode >= ACTOR_MODE_DORMANT) {
       continue;
     }

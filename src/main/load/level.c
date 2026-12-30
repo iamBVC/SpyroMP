@@ -414,6 +414,12 @@ void *RelocateActorMeshHeader(int *table) {
    alloc hands `group` a1, as in the original. The block-scoped register
    pins (demo/poseWord, runBit, bitIdx/tbl/levelBit) put each value in the
    original's register (A374). */
+#ifdef __psyz
+void MpScanLevel(void);
+void MpBeginReloc(void);
+void MpNoteReloc(unsigned int to); /* src/native/game/mp/mobs.c */
+#endif
+
 void BuildLoadedLevelRuntime(int fullSetup) {
   int pos[3];
   int pad[8];
@@ -455,6 +461,9 @@ void BuildLoadedLevelRuntime(int fullSetup) {
   g_nSpyroDrawSuppressed = 0;
   g_nMotionTrailRibbonCount = 0;
   root = p;
+#ifdef __psyz
+  MpBeginReloc();
+#endif
   if (g_nActiveLevelId == LEVEL_GNASTYS_LOOT) {
     g_nLevelKeyState = KEYSTATE_NONE;
   }
@@ -759,6 +768,9 @@ sprites:
     do {
       relocSlot = (int *)(((char *)root) + (*p));
       *relocSlot += (int)root;
+#ifdef __psyz
+      MpNoteReloc((unsigned int)*relocSlot);
+#endif
       i++;
       p++;
     } while (i < (*base));
@@ -788,6 +800,9 @@ sprites:
       FillWord(DEMO_RECORD_BUFFER, 0, DEMO_RECORD_BYTES);
     }
   }
+#ifdef __psyz
+  MpScanLevel(); /* src/native/game/mp/progress.c */
+#endif
   mask = 0;
   i = 0;
   rec = (char *)g_pActorListBase;

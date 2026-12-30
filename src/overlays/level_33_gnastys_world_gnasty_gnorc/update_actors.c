@@ -41,7 +41,7 @@
 #include "level_sfx.h"
 #include "emit_record.h"
 #ifdef __psyz
-void MpBossBegin(Actor *actor);
+void MpActorBegin(Actor *actor);
 #endif
 
 /* 256-entry sine and cosine tables. */
@@ -215,7 +215,7 @@ void Level33_UpdateActors(void) {
   /* Visit every actor on the list; dormant ones (state >= 0x80) are skipped. */
   while (actor = *actorList++) {
 #ifdef __psyz
-    MpBossBegin(actor); /* src/native/game/mp/boss.c */
+    MpActorBegin(actor); /* src/native/game/mp/boss.c */
 #endif
     spyc = (SpyroObj *)&g_anSpyroWorldPos;
     oneq = 1;

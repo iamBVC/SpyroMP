@@ -29,6 +29,7 @@ MP_HOST("mp_level_out") void host_mp_level_out(const void *data, int len);
 MP_HOST("mp_level_in") int host_mp_level_in(int slot, void *buf, int max);
 int printf(const char *fmt, ...);
 int MpIsBoss(const Actor *a); /* boss.c: a boss's fight is the boss sync's */
+int MpIsMob(int type);        /* mobs.c: and an enemy's that one's */
 
 #define MP_LEVEL_EVERY 15         /* frames between sends and looks */
 #define MP_LEVEL_WAIT (2 * 30)    /* frames a change stands before it is taken */
@@ -36,6 +37,9 @@ int MpIsBoss(const Actor *a); /* boss.c: a boss's fight is the boss sync's */
    standing still goes through its own and back. */
 #define MP_ACTOR_WAIT (5 * 30)
 #define MP_LEVEL_SLOTS 16         /* players (mp_net.h MP_MAX_PLAYERS) */
+/* Frames after a load in which the scenery comes to rest: gates that shut
+   as the level starts (Toasty's) are as loaded once they are shut. */
+#define MP_LEVEL_REST (3 * 30)
 #define N_TABLES 9
 #define MAX_ENTRIES 1024
 #define MAX_BLOB 1400
@@ -56,6 +60,11 @@ static int s_awant[256];
 static int s_asince[256];
 static unsigned char s_blob[MAX_BLOB];
 
+/* Hook: the level is loaded again, after a death too (spawned.c). */
+void MpLevelStateReloaded(void) {
+  s_level = -1;
+}
+
 static unsigned char *Entry(int t, int i) {
   int *tab = &g_nWorldAnimTextureFrameCount;
   unsigned char **list = (unsigned char **)tab[2 * t + 1];
@@ -69,6 +78,12 @@ static int ChunkKey(int flags, int step) {
   return (flags & CHUNK_HALTED) ? (flags | step << 8) : flags;
 }
 
+static int IsPersonal(int type) {
+  /* These only follow how near this game's own dragon or camera is. */
+  return type == ACTOR_TYPE_PORTAL_NAME || type == ACTOR_TYPE_LEVEL_EXIT ||
+         type == ACTOR_TYPE_CHECKPOINT || type == ACTOR_TYPE_SAVE_HOST;
+}
+
 /* An actor that may carry level state: loaded with the level, outside the
    kill groups (a switch, a prop; not an enemy, a chest or a gem, which can
    be defeated or picked up) and standing where it was loaded. */
@@ -77,7 +92,8 @@ static int Settled(int i) {
 
   /* Not a boss, nor Metalhead's pods, which open and close by themselves (an
      open one owns the platforms it raised). */
-  return a->mode < ACTOR_MODE_DORMANT && !MpIsBoss(a) &&
+  return a->mode < ACTOR_MODE_DORMANT && !MpIsBoss(a) && !MpIsMob(a->type) &&
+         !IsPersonal(a->type) &&
          a->type != ACTOR_TYPE_PLATFORM_POD &&
          (a->killGroup & ACTOR_KILL_GROUP_MASK) == ACTOR_KILL_GROUP_MASK &&
          a->posX == s_apos[i][0] && a->posY == s_apos[i][1] &&
@@ -268,6 +284,12 @@ void MpSyncLevel(void) {
     Snapshot();
   }
   s_clock++;
+  if (s_clock <= MP_LEVEL_REST) {
+    if (s_clock % MP_LEVEL_EVERY == 0) {
+      Snapshot();
+    }
+    return;
+  }
   if (!s_ok || s_clock % MP_LEVEL_EVERY != 0) {
     return;
   }

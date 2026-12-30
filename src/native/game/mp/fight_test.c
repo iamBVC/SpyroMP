@@ -309,6 +309,39 @@ static void FightGnasty(int role, int hit) {
   }
 }
 
+/* Any other level: from one enemy to the next, a few seconds each; ROLE 1
+   flames it at last, 3 only stands there. */
+int MpIsMob(int type); /* mobs.c */
+static void FightTour(int role, int hit, int frame) {
+  static int at = -1, since;
+  int n = g_pActorPoolDynBase - g_pActorListBase, k;
+  Actor *a = at >= 0 && at < n ? &g_pActorListBase[at] : 0;
+
+  if (a == 0 || !Alive(a) || !MpIsMob(a->type) || frame - since > 300) {
+    int from = at >= 0 ? at + 1 : role == 1 ? 0 : n / 2;
+
+    for (k = 0; k < n; k++) {
+      a = &g_pActorListBase[(from + k) % n];
+      if (Alive(a) && MpIsMob(a->type) && a->cullRadius != ACTOR_CULL_HIDDEN) {
+        break;
+      }
+    }
+    if (k == n) {
+      return;
+    }
+    at = a - g_pActorListBase;
+    since = frame;
+    Stand(&a->posX, 0x700, 0, 0x100);
+  }
+  if (ApproxDist2D(&a->posX, g_anSpyroWorldPos) > 0x1800) {
+    Stand(&a->posX, 0x700, 0, 0x100);
+  }
+  Face(a);
+  if (role == 1 && hit && frame - since > 200) {
+    Hit(a, ACTOR_HIT_FLAME);
+  }
+}
+
 static int Hash(int h, int v) { return h * 31 + v; }
 
 __attribute__((export_name("native_mp_test_fight"))) int
@@ -331,6 +364,8 @@ native_mp_test_fight(int role, int hit, int frame) {
         FightMetalhead(role, hit);
       } else if (g_nActiveLevelId == LEVEL_GNASTY_GNORC) {
         FightGnasty(role, hit);
+      } else {
+        FightTour(role, hit, frame);
       }
     }
   }

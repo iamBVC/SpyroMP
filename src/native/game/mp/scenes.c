@@ -13,7 +13,7 @@
    One that comes while this player is elsewhere (another scene, the pause
    menu) waits until it is back in play.
 
-   Counters are shared by progress (mp_net.c), so a dragon freed here for
+   Counters go by what was taken (progress.c), so a dragon freed here for
    another player is not counted again. A dialogue another player started is
    only watched: at the balloonist's travel menus it closes, so only the
    player who talked chooses where the group flies. */
@@ -61,7 +61,6 @@ void MpFlightFrame(void);
 int MpSyncFlightResults(int prev_gs, int menu_value);
 void MpLifeFrame(void); /* life.c */
 void MpLifeGameplayFrame(void);
-void MpCheckEggs(void); /* actors.c */
 void MpLevelReloaded(void); /* spawned.c */
 /* Spyro's head-look vector (the Spyro block's +0x1A4, SpyroObj.headLook). */
 #define MP_SPY_HEAD_LOOK ((int *)(0x80078a58 + 0x1A4))
@@ -140,7 +139,7 @@ static int PlayRescue(int idx) {
   a->rotY = st->rotY;
   a->posZ = st->restZ;
   BeginDragonRescue(a);
-  /* The player who freed it counts it; progress brings that count here. */
+  /* Its kill bit counts it (progress.c). */
   g_nTotalDragonsRescued--;
   g_anLevelDragonsRescued[g_nLevelIndex]--;
   ZeroVector(MP_SPY_HEAD_LOOK);
@@ -258,7 +257,6 @@ void MpSyncScenes(void) {
   }
   s_remote_talk = 0;
   MpFlightFrame();
-  MpCheckEggs();
   MpLifeGameplayFrame();
   if (g_nGamestate != GS_GAMEPLAY) {
     return; /* respawned: nobody was left alive */

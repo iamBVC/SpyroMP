@@ -36,6 +36,10 @@
 #include "cd_stream.h"
 #include "hud_counter.h"
 
+#ifdef __psyz
+void MpActorBegin(Actor *actor); /* src/native/game/mp/boss.c */
+#endif
+
 /* ANIM_ADVANCE / ENTER_POSE (level_update_actors_macros.h) rate. */
 #define ANIM_RATE16 sixteen
 
@@ -90,6 +94,9 @@ void Level20_UpdateActors(void) {
     base = (char *)g_anSparxHealthBlock;
     spy = (SpyroObj *)SPY_FROM_SPARX(base);
 
+#ifdef __psyz
+    MpActorBegin(actor); /* src/native/game/mp/boss.c */
+#endif
     if (actor->mode >= ACTOR_MODE_DORMANT) {
       continue;
     }

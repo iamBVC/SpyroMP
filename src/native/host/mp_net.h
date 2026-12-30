@@ -87,6 +87,12 @@ int mp_boss_in(int *idx, void *dst, int max);
    when this game runs it or that player is not in play here. */
 int mp_boss_target(int idx, int *out);
 
+/* Enemies (src/native/game/mp/mobs.c): the inner state of actor IDX, which
+   this game runs (0: not taken, try again); and the latest one of each actor
+   another game runs, once (its length, 0 when there are no more). */
+int mp_mob_out(int idx, const void *data, int len);
+int mp_mob_in(int *idx, void *dst, int max);
+
 void mp_scene_out(int type, uint32_t bits);
 int mp_scene_next(int *type, uint32_t *bits);
 

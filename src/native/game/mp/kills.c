@@ -27,17 +27,31 @@ MP_HOST("mp_active") int host_mp_active(void);
 MP_HOST("mp_kills_union") int host_mp_kills_union(unsigned int *out);
 int printf(const char *fmt, ...);
 
+int MpIsMob(int type);            /* mobs.c */
+int MpIsActive(const Actor *a);   /* mobs.c */
 int MpIsBoss(const Actor *a);     /* boss.c: their defeat is the boss sync's, */
 int MpBossRunsElsewhere(int idx); /* while another game still runs them */
 void MpGemLate(int idx);          /* gems.c */
 extern int g_nMpTestFly;          /* gems.c */
 
-#define MP_KILL_WAIT (5 * 60) /* frames another player's defeat waits */
+#define MP_KILL_WAIT (3 * 30) /* frames another player's defeat waits */
+/* A pod is Metalhead's health: soon, or the game that broke the last one is
+   a phase ahead of the one that runs him. */
+#define MP_KILL_POD 10
+#define MP_KILL_LOADED (3 * 30) /* frames after a load with no wait */
 #define MP_KILL_CHECK 15      /* frames between looks */
+#define MP_KILL_STUCK (5 * 30) /* frames a death out of sight may stand still */
 
 static int s_level = -1;
 static int s_clock;
+static int s_loaded_at; /* s_clock when the level was last loaded */
+static int s_stuck[256]; /* frame a death here was first seen standing still */
 static int s_since[256]; /* frame another player's bit was first seen, 0 none */
+
+/* Hook: the level's actors are loaded again (spawned.c). */
+void MpKillsReloaded(void) {
+  s_level = -1;
+}
 
 /* Leaves the gems a defeated actor drops, when it has some the group has
    not picked up yet (the level's kill table has that bit once they are). */
@@ -52,6 +66,15 @@ static int DropGems(Actor *a, int idx) {
   }
   MpGemLate(idx);
   return SpawnActorDeathDrop(a, DROP_HOP, 0, 0) != 0;
+}
+
+/* Used by mobs.c: the hit that defeated enemy IDX in its runner's game did
+   not here (it was behind its shield, say). Defeated here too: its death is
+   then the runner's. */
+void MpTakeDefeat(Actor *a, int idx) {
+  MarkActorLiveKill(a);
+  DropGems(a, idx);
+  printf("mp: enemy %d defeated as in its runner's game\n", idx);
 }
 
 /* Metalhead's pods are his health, but the game does not count them among
@@ -111,8 +134,10 @@ void MpSyncKills(void) {
 
   if (g_nActiveLevelId != s_level) {
     s_level = g_nActiveLevelId;
+    s_loaded_at = s_clock;
     for (i = 0; i < 256; i++) {
       s_since[i] = 0;
+      s_stuck[i] = 0;
     }
   }
   s_clock++;
@@ -133,6 +158,20 @@ void MpSyncKills(void) {
        i++, a++) {
     int bit = 1 << (i & 31);
 
+    /* Dying here, but too far from this game's dragon to be updated: its
+       death would stand still until someone comes by. */
+    if ((g_anLiveKillBitmap[i >> 5] & bit) != 0 &&
+        a->mode < ACTOR_MODE_DORMANT &&
+        (MpIsMob(a->type) || a->type == ACTOR_TYPE_FORMATION_ESCORT) &&
+        !MpIsActive(a)) {
+      if (s_stuck[i] == 0) {
+        s_stuck[i] = s_clock;
+      } else if (s_clock - s_stuck[i] > MP_KILL_STUCK) {
+        DespawnActorRecord(a);
+      }
+      continue;
+    }
+    s_stuck[i] = 0;
     if ((others[i >> 5] & bit) == 0 ||
         (g_anLiveKillBitmap[i >> 5] & bit) != 0) {
       s_since[i] = 0; /* not another's, or this game's already */
@@ -142,7 +181,10 @@ void MpSyncKills(void) {
       s_since[i] = s_clock;
       continue;
     }
-    if (s_clock - s_since[i] < MP_KILL_WAIT) {
+    /* Just loaded: what the group defeated was not seen dying here. */
+    if (s_clock - s_since[i] <
+            (a->type == ACTOR_TYPE_PLATFORM_POD ? MP_KILL_POD : MP_KILL_WAIT) &&
+        s_clock - s_loaded_at > MP_KILL_LOADED) {
       continue;
     }
     if (MpIsBoss(a) && MpBossRunsElsewhere(i)) {
