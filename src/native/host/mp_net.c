@@ -69,6 +69,7 @@ typedef int mp_socket;
 
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +81,7 @@ typedef int mp_socket;
 #include "native_host.h"
 #include "voice.h"
 
-#define MP_VERSION 15
+#define MP_VERSION 16
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -190,6 +191,12 @@ enum {
 };
 enum { MODE_OFF, MODE_HOST, MODE_JOIN };
 
+/* In a STATE's gamestate byte: a bot's. */
+#define MP_BOT_BIT 0x80
+
+static int bot_on;
+static uint32_t bot_pad = 0x80800000u;
+
 typedef struct Player {
   int used;
   struct sockaddr_in addr; /* host only: where the client is */
@@ -198,6 +205,7 @@ typedef struct Player {
   int have_state;
   char name[MP_NAME_LEN];
   int level, gamestate, health, lives;
+  int bot;  /* plays by itself (bot.c) */
   int ping; /* ms to the host, MP_PING_NONE not known yet */
   unsigned char block[MP_SPYRO_BLOCK];
   unsigned char flame[MP_FLAME_BYTES];
@@ -569,7 +577,7 @@ static int build_state(unsigned char *buf, int id, uint32_t seq,
   o += 4;
   memcpy(buf + o, &level, 2);
   o += 2;
-  buf[o++] = (unsigned char)p->gamestate;
+  buf[o++] = (unsigned char)(p->gamestate | (p->bot ? MP_BOT_BIT : 0));
   buf[o++] = (unsigned char)p->health;
   buf[o++] = (unsigned char)(p->lives < 0 ? 0 : p->lives > 255 ? 255 : p->lives);
   {
@@ -634,7 +642,8 @@ static int parse_state(const unsigned char *buf, int len, Player *p,
   memcpy(&level, buf + o, 2);
   o += 2;
   p->level = level;
-  p->gamestate = buf[o++];
+  p->bot = (buf[o] & MP_BOT_BIT) != 0;
+  p->gamestate = buf[o++] & ~MP_BOT_BIT;
   p->health = buf[o++];
   p->lives = buf[o++];
   {
@@ -718,6 +727,7 @@ static void store_state(int id, const Player *in, uint32_t seq) {
   memcpy(p->name, in->name, MP_NAME_LEN);
   p->level = in->level;
   p->gamestate = in->gamestate;
+  p->bot = in->bot;
   p->health = in->health;
   p->lives = in->lives;
   p->ping = in->ping;
@@ -728,6 +738,7 @@ static void store_state(int id, const Player *in, uint32_t seq) {
 static void read_local(Player *p) {
   p->used = 1;
   p->have_state = 1;
+  p->bot = bot_on;
   memcpy(p->name, my_name, MP_NAME_LEN);
   p->level = read_int(ADDR_LEVEL);
   p->gamestate = read_int(ADDR_GAMESTATE);
@@ -1037,6 +1048,9 @@ static void travel(int gs) {
   }
   prev_gamestate = gs;
   prev_level = active;
+  if (bot_on) {
+    travel_target = 0; /* it never decides where the group goes */
+  }
   if (travel_target != 0) {
     if (group_level == travel_target ||
         now - travel_since_ms > MP_TRAVEL_GIVE_UP_MS) {
@@ -2705,6 +2719,119 @@ static void test_dump(int gs) {
   }
 }
 
+void mp_set_bot(void) { bot_on = 1; }
+int mp_is_bot(void) { return bot_on; }
+uint32_t mp_bot_pad(void) { return bot_pad; }
+
+/* A line for whoever watches the bot's window, as well as for the log (where
+   StartBot.bat sends everything else). */
+static void bot_say(const char *fmt, ...) {
+  static FILE *console;
+  static int tried;
+  va_list ap;
+
+  if (!tried) {
+    tried = 1;
+#ifdef _WIN32
+    console = fopen("CONOUT$", "w");
+#endif
+  }
+  if (console != NULL) {
+    va_start(ap, fmt);
+    vfprintf(console, fmt, ap);
+    va_end(ap);
+    fputc('\n', console);
+    fflush(console);
+  }
+  va_start(ap, fmt);
+  printf("bot: ");
+  vprintf(fmt, ap);
+  va_end(ap);
+  putchar('\n');
+}
+
+/* Whether joining just went wrong (another game version, a full game, no
+   answer): once each time. */
+static int bot_trouble(void) {
+  static int was;
+  int now = mp_status_error(), first = now && !was;
+
+  was = now;
+  return first;
+}
+
+/* The bot, each VSync: what it holds, and what it is up to. */
+static void bot_frame(int gs) {
+  static int was_doing = -1, was_level = -1, was_health = -1, was_gs = -1;
+  static int was_won;
+  enum { NEAR_IT = 1, ATTACK = 3, HUNT = 4, EAT = 5, WARP = 6, FLIGHT = 7 };
+  int level = read_int(ADDR_LEVEL), health = read_int(ADDR_SPARX_HEALTH), doing;
+
+  if (!bot_on || !adopted || !valid_level(level)) {
+    bot_pad = 0x80800000u;
+    return;
+  }
+  {
+    /* Test: SPYROMP_TEST_HURT=N leaves it with little health at VSync N. */
+    static int hurt = -1;
+
+    if (hurt < 0) {
+      const char *v = getenv("SPYROMP_TEST_HURT");
+
+      hurt = v != NULL ? atoi(v) : 0;
+    }
+    if (hurt > 0 && native_frames_run() >= hurt && gs == GS_GAMEPLAY) {
+      write_int(ADDR_SPARX_HEALTH, 1);
+      hurt = 0;
+    }
+  }
+  bot_pad = w2c_spyro_native_mp_bot(native_instance());
+  doing = (int)w2c_spyro_native_mp_bot_doing(native_instance());
+  if (doing >> 16 != was_won) {
+    was_won = doing >> 16;
+    bot_say("Defeated it (%d so far).", was_won);
+  }
+  doing &= 0xFFFF;
+  if (level != was_level) {
+    bot_say("In level %d with %s.", level, players[0].name);
+    was_level = level;
+  }
+  if (gs == GS_RESPAWN && was_gs != GS_RESPAWN) {
+    bot_say("Died: back at the checkpoint.");
+  }
+  if (is_flight_level(level)) {
+    /* it cannot be hurt there */
+  } else if (gs == GS_GAMEPLAY && was_gs == GS_GAMEPLAY &&
+             health > was_health && was_health >= 0) {
+    bot_say("Ate a butterfly: health %d of 3.", health);
+  } else if (gs == GS_GAMEPLAY && was_gs == GS_GAMEPLAY &&
+             health < was_health) {
+    bot_say("Hit: health %d of 3.", health < 0 ? 0 : health);
+  }
+  was_health = health;
+  was_gs = gs;
+  if (doing != was_doing) {
+    switch (doing & 0xFF) {
+    case ATTACK:
+      bot_say("Attacking enemy %d.", doing >> 8);
+      break;
+    case HUNT:
+      bot_say("Hurt: after animal %d, for its butterfly.", doing >> 8);
+      break;
+    case EAT:
+      bot_say("Going for a butterfly.");
+      break;
+    case WARP:
+      bot_say("Lost or stuck: back next to the leader.");
+      break;
+    case FLIGHT:
+      bot_say("Flying behind the leader.");
+      break;
+    }
+    was_doing = doing;
+  }
+}
+
 void mp_frame(void) {
   unsigned char buf[MP_PACKET_MAX];
   struct sockaddr_in from;
@@ -2716,6 +2843,9 @@ void mp_frame(void) {
   }
   if (sim.on) {
     sim_flush(0);
+  }
+  if (bot_on && bot_trouble()) {
+    bot_say("%s", mp_status());
   }
   for (;;) {
     socklen_t fl = sizeof(from);
@@ -2762,6 +2892,9 @@ void mp_frame(void) {
   } else {
     if (my_id >= 0 && now - host_last_ms > MP_TIMEOUT_MS) {
       printf("mp: lost the host\n");
+      if (bot_on) {
+        bot_say("Lost the host: trying to join again.");
+      }
       for (int i = 0; i < MP_MAX_PLAYERS; i++) {
         voice_forget(i);
       }
@@ -3080,6 +3213,7 @@ void mp_frame(void) {
     }
 
     test_dump(gs);
+    bot_frame(gs);
     if (gs == GS_TITLE && adopted) {
       adopted = 0; /* a new game or another save: start sharing again */
       printf("mp: back on the title screen\n");
@@ -3263,7 +3397,7 @@ int mp_status_error(void) {
 
 int mp_others(void) {
   for (int i = 0; mode != MODE_OFF && my_id >= 0 && i < MP_MAX_PLAYERS; i++) {
-    if (i != my_id && players[i].used) {
+    if (i != my_id && players[i].used && !players[i].bot) {
       return 1;
     }
   }
@@ -3271,7 +3405,12 @@ int mp_others(void) {
 }
 
 int mp_alone(void) {
-  return mode == MODE_HOST && !mp_others();
+  for (int i = 1; i < MP_MAX_PLAYERS; i++) {
+    if (players[i].used) {
+      return 0; /* a bot is company enough for the player list */
+    }
+  }
+  return mode == MODE_HOST;
 }
 
 const char *mp_status(void) {
@@ -3321,7 +3460,7 @@ int mp_living_others(void) {
   for (int i = 0; i < MP_MAX_PLAYERS; i++) {
     const Player *p = &players[i];
 
-    if (i == my_id || !p->used || !p->have_state ||
+    if (i == my_id || !p->used || !p->have_state || p->bot ||
         now - p->last_ms > MP_STALE_MS || p->level != level ||
         p->gamestate == MP_GS_DEAD || p->gamestate == GS_GAME_OVER ||
         p->gamestate == GS_TITLE) {

@@ -73,7 +73,8 @@ of this repository.
     fading with distance);
   - **proximity voice chat**: `V` turns your microphone on and off, and you
     are heard from where your dragon is;
-  - each player keeps their own lives and respawns at their own checkpoint.
+  - each player keeps their own lives and respawns at their own checkpoint;
+  - **bots**: `StartBot.bat` adds a companion that plays by itself.
 
 ## Requirements
 
@@ -223,6 +224,9 @@ the group's progress.
 Both offer the last value typed (kept in `name.txt` and `host.txt`,
 git-ignored): press Enter to reuse it.
 
+- `StartBot.bat` sends a bot into the game you host on this PC (see *Bots*
+  below). `StartBot.bat NAME HOST` gives it another name, or another host's
+  address. Start it again for more bots, each with its own name.
 - `TestHost.bat` and `TestClient.bat` test multiplayer on one PC: start both,
   and the client joins `127.0.0.1`. They play as `TestHost` and `TestClient`.
 
@@ -230,7 +234,7 @@ Each run writes its full output to `logs\<script>_<date>_<time>.log`
 (git-ignored). If the game crashes, the log ends with a `native: crash:` line.
 
 - `Package.bat` puts the built `spyro.exe`, the disc image in `disc/`,
-  `StartHost.bat`, `StartClient.bat` and a short guide for players
+  `StartHost.bat`, `StartClient.bat`, `StartBot.bat` and a short guide for players
   (`tools/package/README.md`) in `dist\SpyroMP_<date>.zip`. `dist/` is
   git-ignored. See the legal notice below before sharing it.
 
@@ -287,6 +291,19 @@ left gets no game over: their dragon disappears and they wait (the player
 list shows them as `DEAD`) while the others go on. When the group leaves the
 level they come back with 1 spare life. When nobody in the level is left
 alive, everyone there respawns at the start of the level with 1 spare life.
+
+**Bots.** A bot is a player that plays by itself, in a game with no window and
+no sound: its terminal says what it is doing. It follows the host the way the
+host went, jumps and glides included, and is put back next to them when it
+gets lost, stuck or falls. It attacks the enemies near the host, with the flame
+and then, if that does nothing, with a charge. When it is hurt it hunts the
+animals that leave a butterfly. It changes level with the group, and in a
+flight level it flies behind the host. It frees no dragons, starts no
+dialogues, takes no keys and enters no portals: those are left to you. Gems it
+runs over count for everyone. It never runs out of lives, and it does not count
+as a player left alive: if all the people are out of lives, they respawn. It
+saves nothing. Each bot is a whole copy of the game, so it uses the PC's
+processor and graphics card.
 
 **Quitting.** Quit Game in the pause menu (in a world's home) takes only that
 player back to the title screen; the others keep playing.
@@ -378,6 +395,7 @@ Any key can also be set from the command line with
 | `--host` | host an online game |
 | `--join HOST[:PORT]` | join the host at that address |
 | `--name NAME` | your name in the player list |
+| `--bot` | with `--join`: a bot plays, with no window, sound or memory card |
 | `--disc FILE.cue` | use this disc image |
 | `--memcard FILE.mcd` / `--memcard2 FILE.mcd` | memory card for port 1 / 2 (`none` = empty) |
 | `--resolution-scale N` | render scale 1 to 8, or `auto` |
@@ -517,6 +535,7 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | Dying after a boss's first stage | tested against Toasty, Doctor Shemp, Blowhard and Metalhead: the fight goes on; not completed against Jacques and Gnasty Gnorc |
 | Autosave | tested alone and with two players |
 | Dropped gems | same place in every game: tested with two players in 8 levels, also on the simulated network, with a third joining after the drops, and after the player who dropped them left |
+| Bots | following a host that wanders at random in 7 levels, fighting and recovering health in 6, flight level, changing level, three at once; not against the bosses |
 | Voice chat | tested with a recorded voice; not with two real microphones |
 | Mouse buttons as controls | the settings are accepted; the clicks are not tested |
 | Playing over a real internet connection | played by hand in the Artisans levels; the faults found there are fixed, and the fixes tested only on one PC |
@@ -533,6 +552,7 @@ before starting it; they last until that window is closed, or until
 | `SPYROMP_TEST_GEMS=1` | logs where every dropped gem is, every 150 frames |
 | `SPYROMP_TEST_DUMP=MS` | every MS milliseconds of the PC's clock (whole seconds), logs where the dragon, the level's actors and its moving scenery are, the counters and the looping sounds: the same instants in every game on the PC, to compare them |
 | `SPYROMP_TEST_PICKUP=-SECONDS` | takes the nearest gem and frees a dragon at each multiple of SECONDS of the PC's clock |
+| `SPYROMP_TEST_HURT=N` | leaves a bot with little health at frame N |
 | `SPYROMP_TEST_FIGHT=frame:role:period` | from FRAME on, plays the fight in Toasty's, Doctor Shemp's, Blowhard's, Metalhead's and Gnasty Gnorc's levels, only while hosting or joined. ROLE: 1 fights, hitting every PERIOD frames; 2 stays where it is; 3 stays near the boss without hitting it. In the other levels, but for flight levels, it goes from one enemy to the next |
 
 For example, a host that beats Toasty on its own, over a slow network:

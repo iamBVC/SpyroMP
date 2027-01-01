@@ -43,6 +43,7 @@ MP_HOST("mp_boss_in") int host_mp_boss_in(int *idx, void *buf, int max);
 MP_HOST("mp_boss_target") int host_mp_boss_target(int idx, int *out);
 
 int MpIsMob(int type); /* mobs.c */
+int MpBotIgnores(const Actor *a); /* bot.c */
 
 #define MP_BOSS_MAX 512
 /* Frames a mode change holds off states still in the mode left. */
@@ -349,7 +350,14 @@ void MpActorBegin(Actor *a) {
   int seen[4], mob;
 
   MpBossEnd();
-  if (a < g_pActorListBase || a >= g_pActorPoolDynBase ||
+  mob = 1;
+  if (MpBotIgnores(a)) {
+    /* Nobody is near it. */
+    seen[0] = a->posX + 0x40000;
+    seen[1] = a->posY;
+    seen[2] = a->posZ;
+    seen[3] = 0;
+  } else if (a < g_pActorListBase || a >= g_pActorPoolDynBase ||
       a->mode >= ACTOR_MODE_DORMANT ||
       (!(mob = MpIsMob(a->type)) && FindBoss(a->type) == 0) ||
       (mob && ApproxDist2D(&a->posX, g_anSpyroWorldPos) < MP_MOB_NEAR) ||

@@ -12,6 +12,13 @@
 player's name and the server's IP address. Pressing Enter reuses the last
 value typed, which is saved in `name.txt` and `host.txt`.
 
+## Bots
+
+The host can start `StartBot.bat` for company: a bot joins the game, follows the
+host, attacks the enemies nearby and hunts animals when it is hurt. It has no
+window of the game, only a terminal that says what it is doing: close it to send
+the bot away. Start it again for more: `StartBot.bat NAME`.
+
 ## Saving
 
 The game saves by itself, in the slot you started or loaded, each time you come

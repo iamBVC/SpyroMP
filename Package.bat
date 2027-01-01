@@ -38,6 +38,7 @@ robocopy disc "%STAGE%\disc" /e /xf .gitkeep /njh /njs /ndl /nfl /np >nul
 if errorlevel 8 goto :fail
 copy /y StartHost.bat "%STAGE%\" >nul || goto :fail
 copy /y StartClient.bat "%STAGE%\" >nul || goto :fail
+copy /y StartBot.bat "%STAGE%\" >nul || goto :fail
 copy /y tools\package\README.md "%STAGE%\README.md" >nul || goto :fail
 copy /y spyro.example.toml "%STAGE%\" >nul || goto :fail
 copy /y README.md "%STAGE%\licenses\SpyroMP-README.md" >nul

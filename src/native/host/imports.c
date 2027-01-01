@@ -418,6 +418,11 @@ u32 w2c_host_mp_owner(struct w2c_host *h, u32 idx) {
   return (u32)mp_owner((int)idx);
 }
 
+u32 w2c_host_mp_bot(struct w2c_host *h) {
+  (void)h;
+  return (u32)mp_is_bot();
+}
+
 u32 w2c_host_mp_my_id(struct w2c_host *h) {
   (void)h;
   return (u32)mp_my_id();

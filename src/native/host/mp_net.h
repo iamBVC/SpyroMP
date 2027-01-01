@@ -40,6 +40,12 @@ typedef struct MpPlayerInfo {
 /* Starts hosting or joining as cfg says; no-op when multiplayer is off.
    MODE: 1 host, 2 join. */
 void mp_init(int mode, const char *address, int port, const char *name);
+/* Before mp_init: this game is played by a bot (src/native/game/mp/bot.c). */
+void mp_set_bot(void);
+int mp_is_bot(void);
+/* The pad the bot holds: the buttons (pad_buttons.h), then the left stick's
+   x and y, 0..255, in the two high bytes. */
+uint32_t mp_bot_pad(void);
 /* Once per VSync: reads the local state, sends and receives. */
 void mp_frame(void);
 void mp_shutdown(void);
@@ -59,7 +65,7 @@ int mp_join_level(void);
    reported in place of its gamestate. */
 #define MP_GS_DEAD 0x40
 
-/* Players other than this one in its level and alive: -1 when not in a
+/* Players other than this one in its level and alive, bots not counted: -1 when not in a
    multiplayer game. */
 int mp_living_others(void);
 /* ... and in play right now: not paused, nor in a scene or a menu. */

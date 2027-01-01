@@ -137,6 +137,11 @@ typedef struct {
 #define ENT (g_apPortals[portal])
 #define FLAGS (((TriggerFlags *)g_adwSpyroTriggerEventBlock)->v)
 
+#ifdef __psyz
+__attribute__((import_module("host"), import_name("mp_bot"))) int
+host_mp_bot(void);
+#endif
+
 /* 0x80056f64 (0x41c): fires trigger region `idx` for `event` (TRIGGER_EV_TOUCH
    / _OVER / _ON). The region record's type byte (TriggerRegionType) picks the
    action: hazard and lift regions hand their data to Spyro and raise their
@@ -190,6 +195,11 @@ void DispatchSpyroTriggerEvent(int idx, int event) {
     g_pfnLevelSpawnActor(ACTOR_TYPE_REBOUND_FX, 0);
     break;
   case TRIGGER_PORTAL:
+#ifdef __psyz
+    if (host_mp_bot()) {
+      break; /* a bot goes where the group goes (src/native/game/mp/bot.c) */
+    }
+#endif
     ready = g_anSparxHealthBlock;
     if (*ready < 0) {
       break;

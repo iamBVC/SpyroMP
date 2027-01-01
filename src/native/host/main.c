@@ -4,7 +4,7 @@
  *         [--capture out.bmp] [--shot N]... [--resolution-scale N] [--aspect A]
  *         [--press N:BUTTONS[:HOLD]]... [--warp N:LEVEL]... [--fast]
  *         [--wav out.wav] [--memcard card.mcd] [--memcard2 card.mcd]
- *         [--log-level debug|info|warn|error] [--headless]
+ *         [--log-level debug|info|warn|error] [--headless] [--bot]
  *   spyro --stub [--frames N] [--screenshot out.bmp] [--headless]
  *
  * plus [--set KEY=VALUE]... and [[--config file.toml]... | --no-config] on
@@ -114,6 +114,7 @@ static const char *screenshot_path;
 static const char *capture_path;
 static int run_stub;
 static int headless;
+static int bot; /* --bot */
 static const char *ram_dump_path;
 
 enum { MAX_SCRIPT = 64 };
@@ -792,7 +793,20 @@ void Psyz_PadsSet(int port, const char *src, int len) {
     /* Only --press reaches the pads: the sticks rest centred. */
     memset(dst + 4, 0x80, (size_t)len - 4);
   }
-  stick_shape_report(dst, len, &cfg.stick[0], &cfg.stick[1]);
+  if (bot && port == 0 && len >= 8) {
+    /* The bot's own hands, whatever is plugged into this PC. */
+    u32 pad = mp_bot_pad();
+
+    memset(dst, 0x80, (size_t)len);
+    dst[0] = 0;
+    dst[1] = PSYZ_CTRL_ANALOG_PAD;
+    dst[2] = (unsigned char)~(pad >> 8);
+    dst[3] = (unsigned char)~pad;
+    dst[6] = (unsigned char)(pad >> 16);
+    dst[7] = (unsigned char)(pad >> 24);
+  } else {
+    stick_shape_report(dst, len, &cfg.stick[0], &cfg.stick[1]);
+  }
   if (port == 0) {
     script_apply_pad(dst, len, script_buttons(presses, n_presses, frames_run));
   }
@@ -822,7 +836,7 @@ static void usage(void) {
                   "[--press N:BUTTONS[:HOLD]]... [--warp N:LEVEL]... "
                   "[--fast] [--wav out.wav] [--memcard card.mcd] "
                   "[--memcard2 card.mcd] [--log-level debug|info|warn|error] "
-                  "[--headless] [--deterministic] [--ram-dump out.bin] "
+                  "[--headless] [--bot] [--deterministic] [--ram-dump out.bin] "
                   "[--set KEY=VALUE]... "
                   "[--host | --join HOST[:PORT]] [--name NAME] "
                   "[[--config file.toml]... | --no-config]\n"
@@ -1010,6 +1024,8 @@ int main(int argc, char **argv) {
       run_stub = 1;
     } else if (strcmp(argv[i], "--headless") == 0) {
       headless = 1;
+    } else if (strcmp(argv[i], "--bot") == 0) {
+      bot = 1;
     } else if (strcmp(argv[i], "--ram-dump") == 0 && i + 1 < argc) {
       ram_dump_path = argv[++i];
     } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
@@ -1070,6 +1086,20 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (bot) {
+    /* Nobody watches or hears it, and it must not touch a player's save. */
+    headless = 1;
+    set_from_flag("--bot", "memcard.port1", "none");
+    set_from_flag("--bot", "memcard.port2", "none");
+    set_from_flag("--bot", "input.pad", "analog");
+    set_from_flag("--bot", "video.resolution_scale", "1");
+    set_from_flag("--bot", "video.aspect", "4:3");
+    set_from_flag("--bot", "multiplayer.voice", "false");
+    set_from_flag("--bot", "debug.start.level", "0");
+    set_from_flag("--bot", "debug.log_level", "warn");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    mp_set_bot();
+  }
   if (!run_stub && cfg.disc == NULL) {
     find_disc();
   }
@@ -1130,7 +1160,9 @@ int main(int argc, char **argv) {
 #endif
     Psyz_VideoSetHeadless(1);
   }
-  diag_init(cfg.overlay);
+  if (!bot) {
+    diag_init(cfg.overlay);
+  }
   mp_init(cfg.mp_mode, cfg.mp_address, cfg.mp_port, cfg.mp_name);
   voice_init(cfg.voice, cfg.voice_volume, cfg.voice_mic, cfg.voice_mic_gain,
              cfg.voice_comp_threshold, cfg.voice_comp_ratio, cfg.voice_key);
