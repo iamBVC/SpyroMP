@@ -334,6 +334,11 @@ u32 w2c_host_mp_living_others(struct w2c_host *h) {
   return (u32)mp_living_others();
 }
 
+u32 w2c_host_mp_playing_others(struct w2c_host *h) {
+  (void)h;
+  return (u32)mp_playing_others();
+}
+
 void w2c_host_mp_menu_out(struct w2c_host *h, u32 open) {
   (void)h;
   mp_menu_out((int)open);

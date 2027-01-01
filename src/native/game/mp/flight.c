@@ -19,6 +19,9 @@
 
 __attribute__((import_module("host"), import_name("mp_scene_out")))
 void host_mp_scene_out(int type, unsigned int bits);
+#define MP_PAUSED_TIME_LEFT 120 /* frames: 2 s */
+__attribute__((import_module("host"), import_name("mp_playing_others")))
+int host_mp_playing_others(void);
 __attribute__((import_module("host"), import_name("mp_menu_out")))
 void host_mp_menu_out(int value);
 
@@ -31,7 +34,7 @@ extern int g_nFlightRunClock;
 #define SC_FLIGHT_TARGET 4 /* scenes.c's numbering */
 #define FLIGHT_CLASSES 4
 #define FLIGHT_CLASS_TARGETS 8
-#define MENU_FLIGHT_RETRY 2 /* mp_menu_out values, beside 0/1 (pause) */
+#define MENU_FLIGHT_RETRY 2 /* mp_menu_out values */
 #define MENU_FLIGHT_LEAVE 3
 
 static unsigned char s_taken[1024 / 8]; /* targets tallied, by actor index */
@@ -106,6 +109,30 @@ void MpFlightFrame(void) {
   }
 }
 
+/* Called each frame this game is paused (scenes.c): the run goes on for the
+   others, so its clock does here too (the host's is everyone's). The time
+   left stops short of the end: targets they took may have added to it, which
+   is known once back in play. */
+void MpFlightPausedFrame(void) {
+  int i, taken = 0;
+
+  if (!g_nFlightLevelActive || host_mp_playing_others() <= 0) {
+    return;
+  }
+  for (i = 0; i < FLIGHT_CLASSES; i++) {
+    taken += g_anFlightTargetTally[i];
+  }
+  if (taken >= FLIGHT_CLASSES * FLIGHT_CLASS_TARGETS) {
+    return;
+  }
+  if (g_anFlightClearTimes[g_nActiveWorldIndex] == 0 &&
+      g_nFlightTimeBonus > MP_PAUSED_TIME_LEFT) {
+    g_nFlightTimeBonus -= g_nFrameStep;
+    g_nFlightTimeRemaining -= g_nFrameStep;
+  }
+  g_nFlightRunClock += g_nFrameStep;
+}
+
 /* --- the end of a run and the results ------------------------------------- */
 
 static int s_remote_end;    /* this run's end came from another player */
@@ -146,7 +173,7 @@ static void ApplyFlightChoice(int choice) {
   }
 }
 
-/* Called from MpSyncPause (scenes.c) each frame with the gamestate the last
+/* Called from MpBeginFrame (scenes.c) each frame with the gamestate the last
    frame ended in, and another player's menu value (or -1). Returns 1 when the
    value was a flight choice (taken here). */
 int MpSyncFlightResults(int prev_gs, int menu_value) {
@@ -175,6 +202,8 @@ int MpSyncFlightResults(int prev_gs, int menu_value) {
 
       s_choice_wanted = 0;
       ApplyFlightChoice(c);
+    } else if (gs == GS_PAUSE_MENU || gs == GS_INVENTORY) {
+      /* paused: once back in play */
     } else if (++s_choice_frames > 20 * 60 || !g_nFlightLevelActive) {
       s_choice_wanted = 0; /* this game never got to the results */
     }

@@ -91,8 +91,8 @@ void MpTickRemoteSounds(void) {
     Actor *v = &s_voice[i];
 
     n = host_mp_sound_in(i, ev, 16);
-    if (!host_mp_remote_block(i, s_block)) {
-      Silence(i); /* gone, elsewhere or not in gameplay */
+    if (host_mp_remote_block(i, s_block) != 1) {
+      Silence(i); /* gone, elsewhere, paused or not in gameplay */
       continue;
     }
     v->posX = s_block[0];

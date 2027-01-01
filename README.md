@@ -240,11 +240,10 @@ Each run writes its full output to `logs\<script>_<date>_<time>.log`
 | --- | --- |
 | gems, dragons, eggs and the totals | lives and health |
 | collected gems and defeated enemies | the last checkpoint reached |
-| freed dragons (the statue disappears for everyone) | the camera and the controls |
+| freed dragons (the statue disappears at once for everyone) | the camera and the controls |
 | the current level (the group travels together) | the memory card |
-| dialogues, dragon rescues and the endings (they play for everyone) | |
-| the pause menu (it opens and closes for everyone in play) | |
-| flight levels: the clock, the targets and the results | |
+| dialogues and the endings (they play for everyone) | the pause, inventory and save menus |
+| flight levels: the clock, the targets and the results | the scene of a dragon they freed |
 | bosses: their phase, health, moves and camera shots | |
 
 **Voice chat.** Press `V` to turn your microphone on, and again to turn it
@@ -290,8 +289,15 @@ level they come back with 1 spare life. When nobody in the level is left
 alive, everyone there respawns at the start of the level with 1 spare life.
 
 **Quitting.** Quit Game in the pause menu (in a world's home) takes only that
-player back to the title screen; the pause menu closes for the others, who
-keep playing.
+player back to the title screen; the others keep playing.
+
+**Pausing.** The pause menu stops only the game of the player who opened it,
+host included. The others keep playing, and see that player's dragon standing
+still where it was. Enemies and bosses near it are run by someone else
+meanwhile, and a flight level's clock does not stop. The same goes for the
+inventory, a fairy's save menu and the scene of a freed dragon: only the player
+who freed it watches the scene. For the others the statue disappears at once,
+the dragon counts as freed, and they respawn where they did before.
 
 **Enemies.** Each enemy is run by the game of the player nearest to it, and
 the others follow it: not only where it is, but what it is doing (asleep,
@@ -484,8 +490,8 @@ level = 63
 - If a player disconnects during a boss fight, another takes the boss over
   only after about a second.
 - If the host quits, the game ends for everyone; there is no host migration.
-- Only the pause menu is shared. The inventory and save menus are each
-  player's own.
+- What happened in a level while you were paused (an enemy or a boss defeated)
+  is found done when you come back, without its scene.
 - Only the USA release of the disc is supported.
 
 ## Test status
@@ -502,7 +508,9 @@ them, a simulated slow network: up to 150 ms each way (give or take 60 ms) and
 | Gnasty Gnorc | the thieves, the chase, the defeat and the ending tested, fought by the host and by the client |
 | Blowhard | his three phases, fought to defeat; the host, the client or both dying in the second one, with and without a checkpoint |
 | Jacques | tested through his phases |
-| Flight levels, deaths, pause menu, egg thieves, joining late | tested, also on the simulated network |
+| Flight levels, deaths, egg thieves, joining late | tested, also on the simulated network |
+| Pausing while the others play | tested with the host and a client pausing in levels, the host in a flight level, and one of them during the fights with Toasty, Doctor Shemp, Blowhard and Metalhead |
+| Freeing a dragon | by the host and by a client: the other player never leaves the game |
 | Enemies | their state compared once a second between two games in 11 levels, some on the simulated network: the same but for moments around a change |
 | Gems and dragons | three players taking the same ones at the same moment, also on the simulated network: counted once |
 | The balloon | taken by the host and by the client: the group arrives together |

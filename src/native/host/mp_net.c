@@ -80,7 +80,7 @@ typedef int mp_socket;
 #include "native_host.h"
 #include "voice.h"
 
-#define MP_VERSION 14
+#define MP_VERSION 15
 #define MP_TIMEOUT_MS 5000
 #define MP_STALE_MS 1000 /* a remote dragon older than this is not drawn */
 /* Sound events: each STATE carries the sender's last few (MP_SND_RING), as
@@ -140,8 +140,12 @@ typedef int mp_socket;
 
 #define GS_GAMEPLAY 0
 #define GS_LEVEL_LOAD 1
+#define GS_PAUSE_MENU 2
+#define GS_INVENTORY 3
 #define GS_RESPAWN 4
 #define GS_GAME_OVER 5
+#define GS_DRAGON_RESCUE 8
+#define GS_SAVE_MENU 11
 #define GS_ACTOR_CUTSCENE 12
 #define GS_TITLE 13
 
@@ -297,6 +301,8 @@ static unsigned char is_boss[256]; /* boss.c sends its state each frame */
    after a respawn a game has the boss as the level starts, and would undo the
    fight if it ran it. It first takes the state the others kept. */
 #define MP_BOSS_SETTLE_MS 1500
+#define MP_BACK_SETTLE_MS 500 /* back from a pause: the same, sooner */
+static unsigned char away[MP_MAX_PLAYERS]; /* it was last (is_away) */
 static uint64_t loaded_ms[MP_MAX_PLAYERS]; /* 0: not in play here yet */
 
 /* The level's live kill bitmap (g_anLiveKillBitmap: the loaded actors
@@ -338,14 +344,14 @@ static struct {
   uint64_t ms;
   unsigned char data[MP_GEMS_MAX];
 } gems_in[MP_MAX_PLAYERS];
-/* The pause menu another player last opened (1) or closed (0), -1 when
-   none came; older than MP_MENU_MAX_AGE_MS, dropped. */
+/* The flight results choice another player last made, -1 when none came; older than MP_MENU_MAX_AGE_MS, dropped. */
 #define MP_MENU_MAX_AGE_MS 3000
 static int menu_in = -1;
 static uint64_t menu_in_ms;
 /* Scenes other players started (src/native/game/mp/scenes.c plays them when
-   this game is next in play); older than MP_SCENE_MAX_AGE_MS, dropped. */
-#define MP_SCENE_QUEUE 16
+   this game is next in play); a dialogue older than MP_SCENE_MAX_AGE_MS is
+   dropped. */
+#define MP_SCENE_QUEUE 64
 #define MP_SCENE_MAX_AGE_MS 20000
 static struct {
   int type;
@@ -812,8 +818,7 @@ static void apply_flags(const unsigned char *f, int exact) {
       for (int b = 0; b < 32; b++) {
         if ((next & ~cur) >> b & 1 &&
             w2c_spyro_native_mp_despawn(native_instance(),
-                                        (u32)((w % 8) * 32 + b),
-                                        (u32)!exact) != 0) {
+                                        (u32)((w % 8) * 32 + b)) != 0) {
           printf("mp: actor %d taken by another player\n", (w % 8) * 32 + b);
         }
       }
@@ -1177,6 +1182,13 @@ static int is_reloading(int gs) {
          gs == GS_TITLE;
 }
 
+/* Stopped while the others play on: in the pause menu or its inventory, at a
+   fairy's save menu, or watching the dragon it freed. Its level stays loaded, as it was. */
+static int is_away(int gs) {
+  return gs == GS_PAUSE_MENU || gs == GS_INVENTORY || gs == GS_SAVE_MENU ||
+         gs == GS_DRAGON_RESCUE;
+}
+
 /* Each frame, in any gamestate. */
 static void loaded_frame(void) {
   int level = read_int(ADDR_LEVEL);
@@ -1187,8 +1199,16 @@ static void loaded_frame(void) {
     if (!pl->used || !pl->have_state || pl->level != level ||
         is_reloading(pl->gamestate)) {
       loaded_ms[p] = 0;
+      away[p] = 0;
+    } else if (is_away(pl->gamestate)) {
+      loaded_ms[p] = 0; /* what it knows of the level gets old */
+      away[p] = 1;
     } else if (loaded_ms[p] == 0 && pl->gamestate == GS_GAMEPLAY) {
       loaded_ms[p] = now_ms();
+      if (away[p] && loaded_ms[p] > MP_BOSS_SETTLE_MS) {
+        loaded_ms[p] -= MP_BOSS_SETTLE_MS - MP_BACK_SETTLE_MS;
+      }
+      away[p] = 0;
     }
   }
 }
@@ -1352,8 +1372,8 @@ static void take_events(const unsigned char *buf, int len) {
   int n, sender = buf[6], in_play;
   int16_t lv;
 
-  /* Events come in any gamestate (the pause menu closes, a scene waits for
-     the end of this game's own one), as long as the level is this one. */
+  /* Events come in any gamestate (a scene waits for this game to be back in
+     play), as long as the level is this one. */
   if (len < 10 || sender == my_id || sender >= MP_MAX_PLAYERS) {
     return;
   }
@@ -1378,7 +1398,11 @@ static void take_events(const unsigned char *buf, int len) {
     }
     if (!in_play &&
         (e[2] == EV_HIT || e[2] == EV_PICKUP || e[2] == EV_SPAWN_HIT)) {
-      break; /* for the actors: taken from a copy resent once back in play */
+      if (!is_away(read_int(ADDR_GAMESTATE))) {
+        break; /* for the actors: taken from a copy resent once back in play */
+      }
+      last_eid[sender] = eid; /* paused for who knows how long: too late then */
+      continue;
     }
     last_eid[sender] = eid;
     if (e[2] == EV_HIT && n_hits_in < 64) {
@@ -1409,12 +1433,8 @@ static void take_events(const unsigned char *buf, int len) {
       owner[e[3]] = (signed char)sender;
       claim_until[e[3]] = now_ms() + MP_CLAIM_MS;
     } else if (e[2] == EV_MENU) {
-      static const char *const what[] = {"closed the pause menu",
-                                         "opened the pause menu",
-                                         "flies the course again",
-                                         "leaves the flight level"};
-
-      printf("mp: %s %s\n", players[sender].name, what[e[3] & 3]);
+      printf("mp: %s %s\n", players[sender].name,
+             e[3] == 2 ? "flies the course again" : "leaves the flight level");
       menu_in = e[3];
       menu_in_ms = now_ms();
     } else if (e[2] == EV_SCENE && n_scenes_in < MP_SCENE_QUEUE) {
@@ -1483,6 +1503,9 @@ static void actors_frame(int gs) {
   flush_mobs(); /* after the hits that changed them */
   loaded_frame();
   if (gs != GS_GAMEPLAY) {
+    if (mode == MODE_HOST && is_away(gs)) {
+      update_owners(actor_count()); /* the others' bosses still need a runner */
+    }
     return;
   }
   n = actor_count();
@@ -2005,10 +2028,10 @@ void mp_scene_out(int type, uint32_t bits) {
   }
 }
 
-void mp_menu_out(int open) {
+void mp_menu_out(int choice) {
   if (mode != MODE_OFF && my_id >= 0) {
-    printf("mp: menu choice %d for everyone\n", open);
-    add_event(EV_MENU, open, 0);
+    printf("mp: results choice %d for everyone\n", choice);
+    add_event(EV_MENU, choice, 0);
   }
 }
 
@@ -2026,7 +2049,8 @@ int mp_scene_next(int *type, uint32_t *bits) {
   uint64_t now = now_ms();
 
   while (n_scenes_in > 0) {
-    int fresh = now - scenes_in[0].ms <= MP_SCENE_MAX_AGE_MS;
+    int fresh = scenes_in[0].type != 2 /* SC_TALK */ ||
+                now - scenes_in[0].ms <= MP_SCENE_MAX_AGE_MS;
 
     *type = scenes_in[0].type;
     *bits = scenes_in[0].bits;
@@ -2619,7 +2643,7 @@ static void test_dump(int gs) {
 
     every = v != NULL ? atoi(v) : 0;
   }
-  if (every <= 0 || gs != GS_GAMEPLAY) {
+  if (every <= 0) {
     return;
   }
   t = (uint64_t)time(NULL) * 1000 / (uint64_t)every;
@@ -2628,6 +2652,10 @@ static void test_dump(int gs) {
   }
   last = t;
   t %= 100000;
+  if (gs != GS_GAMEPLAY) {
+    printf("D %d P %d\n", (int)t, gs); /* paused, or in a scene */
+    return;
+  }
   {
     int row = read_int(ADDR_LEVEL_INDEX);
 
@@ -2637,6 +2665,10 @@ static void test_dump(int gs) {
              read_int(counter_addr(C_DRAGONS + row)), read_int(ADDR_TOTAL_GEMS),
              read_int(ADDR_TOTAL_DRAGONS));
     }
+  }
+  if (is_flight_level(read_int(ADDR_LEVEL))) {
+    printf("D %d F %d %d %d\n", (int)t, read_int(ADDR_FLIGHT_BONUS),
+           read_int(ADDR_FLIGHT_LEFT), read_int(ADDR_FLIGHT_CLOCK));
   }
   printf("D %d S %d %d %d\n", (int)t, read_int(ADDR_SPYRO_BLOCK),
          read_int(ADDR_SPYRO_BLOCK + 4), read_int(ADDR_SPYRO_BLOCK + 8));
@@ -3128,11 +3160,16 @@ int mp_remote_block(int slot, void *dst) {
   }
   p = &players[slot];
   if (!p->used || !p->have_state || now_ms() - p->last_ms > MP_STALE_MS ||
-      p->gamestate != 0 /* GS_GAMEPLAY */ ||
+      (p->gamestate != GS_GAMEPLAY && !is_away(p->gamestate)) ||
       p->level != read_int(ADDR_LEVEL)) {
     return 0;
   }
   memcpy(dst, p->block, MP_SPYRO_BLOCK);
+  if (is_away(p->gamestate)) {
+    /* It stands where it was, its breath out. */
+    memset((unsigned char *)dst + MP_SPYRO_BLOCK, 0, MP_FLAME_BYTES);
+    return 2;
+  }
   memcpy((unsigned char *)dst + MP_SPYRO_BLOCK, p->flame, MP_FLAME_BYTES);
   return 1;
 }
@@ -3291,6 +3328,18 @@ int mp_living_others(void) {
       continue;
     }
     n++;
+  }
+  return n;
+}
+
+int mp_playing_others(void) {
+  int n = 0, level = read_int(ADDR_LEVEL);
+
+  for (int i = 0; mode != MODE_OFF && my_id >= 0 && i < MP_MAX_PLAYERS; i++) {
+    const Player *p = &players[i];
+
+    n += i != my_id && p->used && p->have_state && p->level == level &&
+         p->gamestate == GS_GAMEPLAY && now_ms() - p->last_ms <= MP_STALE_MS;
   }
   return n;
 }

@@ -1,20 +1,20 @@
-/* scenes.c — multiplayer: the scenes one player starts play for everyone.
+/* scenes.c — multiplayer: the scenes one player starts, and the others.
 
-   Three kinds start in the actors' update (a gameplay frame) and change the
+   They start in the actors' update (a gameplay frame). Two kinds change the
    game while they run, so every player in the level plays them too:
-     SC_RESCUE  a freed dragon (GS_DRAGON_RESCUE): the statue goes, its
-                checkpoint arms, Spyro is placed before it;
      SC_TALK    a talking dragon's dialogue (GS_ACTOR_CUTSCENE), with its
                 page and the worlds' balloonist state;
      SC_ENDING  Gnasty Gnorc's or Gnasty's Loot's ending (GS_CUTSCENE).
+   The third plays only for the player who started it:
+     SC_RESCUE  a freed dragon (GS_DRAGON_RESCUE): for the others its statue
+                goes at once (progress.c MpFreeStatue) and they play on.
    MpSyncScenes runs right after the actors' update: a scene this game just
    started goes to the others, and otherwise one another player started is
    started here the way the game starts it, at the same point of the frame.
    One that comes while this player is elsewhere (another scene, the pause
    menu) waits until it is back in play.
 
-   Counters go by what was taken (progress.c), so a dragon freed here for
-   another player is not counted again. A dialogue another player started is
+   A dialogue another player started is
    only watched: at the balloonist's travel menus it closes, so only the
    player who talked chooses where the group flies. */
 
@@ -59,6 +59,8 @@ int MpTakeRemoteFlightTarget(unsigned int bits); /* flight.c */
 int MpEndRemoteFlightRun(void);
 void MpFlightFrame(void);
 int MpSyncFlightResults(int prev_gs, int menu_value);
+void MpFlightPausedFrame(void);
+int MpFreeStatue(int idx); /* progress.c */
 void MpLifeFrame(void); /* life.c */
 void MpLifeGameplayFrame(void);
 void MpLevelReloaded(void); /* spawned.c */
@@ -72,14 +74,6 @@ void MpLevelReloaded(void); /* spawned.c */
 
 static int s_remote_talk;    /* the dialogue running is another player's */
 static int s_was_in_play;    /* the last MpSyncScenes found this game in play */
-static int s_rescues[8];     /* statues freed elsewhere, from progress */
-static int s_n_rescues;
-/* Where this player's dragon stood when another player's rescue began: put
-   back when it ends (MpRescueEnd), as the scene moves it before the statue. */
-static int s_rescue_saved;
-static int s_rescue_pos[3];
-static unsigned char s_rescue_euler[3];
-
 /* --- this game's scenes, out ------------------------------------------------ */
 
 static void ReportLocalScene(void) {
@@ -105,84 +99,6 @@ static void ReportLocalScene(void) {
 }
 
 /* --- another player's scenes, played here ------------------------------------ */
-
-/* As the statue's own touch does (the overlays' ACTOR_TYPE_DRAGON_STATUE). */
-static int PlayRescue(int idx) {
-  Actor *a = &g_pActorListBase[idx];
-  DragonStatueState *st;
-  int rotZ;
-
-  if (idx < 0 || a >= g_pActorPoolDynBase || a->type != ACTOR_TYPE_DRAGON_STATUE ||
-      a->mode >= ACTOR_MODE_DORMANT || a->mode == STATUE_RESCUING) {
-    return 0;
-  }
-  st = a->state;
-  rotZ = st->partner != -1 ? g_pActorListBase[st->partner].rotZ : st->facing;
-  CommitActorKillGems(0, a);
-  SetSpawnAnchorFromActor(a, rotZ);
-  if (st->reward != -1 || st->cutsceneId == st->reward) {
-    /* A statue with no rescue scene: it just goes. */
-    if (st->partner != -1) {
-      g_pActorListBase[st->partner].mode = CHECKPT_ARMED;
-    }
-    DespawnActorRecord(a);
-    return 1;
-  }
-  CopyVector(s_rescue_pos, g_anSpyroWorldPos);
-  /* The body's angles (what is drawn), as the reset rebuilds them. */
-  s_rescue_euler[0] = (unsigned char)(g_nSpyroBodyPitch >> 4);
-  s_rescue_euler[1] = (unsigned char)(g_nSpyroBodyRoll >> 4);
-  s_rescue_euler[2] = (unsigned char)(g_nSpyroBodyYaw >> 4);
-  s_rescue_saved = 1;
-  a->mode = STATUE_RESCUING;
-  a->rotX = st->rotX;
-  a->rotY = st->rotY;
-  a->posZ = st->restZ;
-  BeginDragonRescue(a);
-  /* Its kill bit counts it (progress.c). */
-  g_nTotalDragonsRescued--;
-  g_anLevelDragonsRescued[g_nLevelIndex]--;
-  ZeroVector(MP_SPY_HEAD_LOOK);
-  g_dwSpyroRequestMask = (SPYRO_RQ_PENDING | SPYRO_RQ_VEL_X | SPYRO_RQ_VEL_Y |
-                     SPYRO_RQ_VEL_Z | SPYRO_RQ_RAW_VELOCITY |
-                     SPYRO_RQ_FORCE_STATE | SPYRO_RQ_FREEZE_INPUT);
-  if (g_nSpyroAirborneFrames != 0) {
-    g_nSpyroRequestState = SPYRO_ST_FALL;
-    g_anSpyroRequestVelocity[0] = g_anSpyroMotionVec[0] >> 8;
-    g_anSpyroRequestVelocity[1] = g_anSpyroMotionVec[1] >> 8;
-    g_anSpyroRequestVelocity[2] = g_anSpyroMotionVec[2] > 0 ? 0 : g_anSpyroMotionVec[2] >> 6;
-  } else {
-    g_nSpyroRequestState = SPYRO_ST_STOP;
-    CopyVector(g_anSpyroRequestVelocity, g_anSpyroMotionVec);
-    RShiftVector3(g_anSpyroRequestVelocity, 6);
-    g_anSpyroRequestVelocity[2] = 0;
-    if (g_anSpyroRequestVelocity[0] != 0 || g_anSpyroRequestVelocity[1] != 0) {
-      ScaleVector3ByRatio(g_anSpyroRequestVelocity,
-                          VectorLength(g_anSpyroRequestVelocity, VEC_LEN_XY), 0x60);
-    }
-    g_anSpyroRequestVelocity[2] = 0;
-  }
-  return 1;
-}
-
-/* Called by EndDragonRescueToWorld before it resets Spyro and puts the
-   camera back on him: after another player's rescue, this player's dragon
-   goes back where it stood (the player who freed the dragon stays before
-   the statue, as in the game). */
-void MpRescueEnd(void) {
-  if (!s_rescue_saved) {
-    return;
-  }
-  s_rescue_saved = 0;
-  printf("mp: back where this dragon stood before the rescue (from %d %d %d "
-         "to %d %d %d)\n",
-         g_anSpyroWorldPos[0], g_anSpyroWorldPos[1], g_anSpyroWorldPos[2],
-         s_rescue_pos[0], s_rescue_pos[1], s_rescue_pos[2]);
-  CopyVector(g_anSpyroWorldPos, s_rescue_pos);
-  g_abSpyroPersistentEuler[0] = s_rescue_euler[0];
-  g_abSpyroPersistentEuler[1] = s_rescue_euler[1];
-  g_abSpyroPersistentEuler[2] = s_rescue_euler[2];
-}
 
 /* As the talking dragon's own trigger does, with the sender's page. */
 static int PlayTalk(unsigned int bits) {
@@ -229,21 +145,6 @@ static int PlayEnding(unsigned int id) {
   return 1;
 }
 
-/* Called by native_mp_despawn (progress.c) for a statue another player freed:
-   its rescue plays at the next MpSyncScenes. */
-void MpRemoteRescue(int idx) {
-  int i;
-
-  for (i = 0; i < s_n_rescues; i++) {
-    if (s_rescues[i] == idx) {
-      return;
-    }
-  }
-  if (s_n_rescues < 8) {
-    s_rescues[s_n_rescues++] = idx;
-  }
-}
-
 /* Called from GamestateUpdate right after the actors' update. */
 void MpSyncScenes(void) {
   unsigned int ev[2];
@@ -263,24 +164,12 @@ void MpSyncScenes(void) {
   }
   /* A scene started below is another player's: not sent back. */
   s_was_in_play = 0;
-  while (s_n_rescues > 0) {
-    int idx = s_rescues[0], started;
-
-    s_n_rescues--;
-    for (int i = 0; i < s_n_rescues; i++) {
-      s_rescues[i] = s_rescues[i + 1];
-    }
-    started = PlayRescue(idx);
-    if (started && g_nGamestate != GS_GAMEPLAY) {
-      return;
-    }
-  }
   while (host_mp_scene_next(ev)) {
     int started = 0;
 
     switch (ev[0]) {
     case SC_RESCUE:
-      started = PlayRescue((int)ev[1]);
+      MpFreeStatue((int)ev[1]);
       break;
     case SC_TALK:
       started = PlayTalk(ev[1]);
@@ -318,7 +207,8 @@ int MpCloseWatchedTalk(void) {
 }
 
 /* Test hook (SPYROMP_TEST_SCENE=frame:kind:arg in mp_net.c): starts a scene
-   here the way the game does, so it goes to the others. KIND 2: the level's
+   here the way the game does, so it goes to the others. KIND 1: puts Spyro
+   at the level's first dragon statue, which then frees it itself; KIND 2: the level's
    first talking dragon, at page ARG; KIND 3: ending ARG. 1 if it started. */
 __attribute__((export_name("native_mp_test_scene"))) int
 native_mp_test_scene(int kind, int arg) {
@@ -327,7 +217,16 @@ native_mp_test_scene(int kind, int arg) {
   if (g_nGamestate != GS_GAMEPLAY) {
     return 0;
   }
-  if (kind == SC_TALK) {
+  if (kind == SC_RESCUE) {
+    for (i = 0; &g_pActorListBase[i] < g_pActorPoolDynBase; i++) {
+      Actor *a = &g_pActorListBase[i];
+
+      if (a->type == ACTOR_TYPE_DRAGON_STATUE && a->mode == STATUE_IDLE) {
+        CopyVector(g_anSpyroWorldPos, &a->posX);
+        return 1;
+      }
+    }
+  } else if (kind == SC_TALK) {
     for (i = 0; &g_pActorListBase[i] < g_pActorPoolDynBase; i++) {
       if (g_pActorListBase[i].type == ACTOR_TYPE_HOME_TALKER &&
           g_pActorListBase[i].mode < ACTOR_MODE_DORMANT) {
@@ -351,11 +250,9 @@ native_mp_test_scene(int kind, int arg) {
   return started;
 }
 
-/* --- the pause menu, for everyone --------------------------------------------- */
+/* --- every frame, and the pause menu ------------------------------------------ */
 
-static int s_prev_gs = -1; /* the gamestate MpSyncPause last left */
-static int s_shared_pause; /* the menu open came from pausing (here or not) */
-static int s_close_wanted; /* another player closed it; done once it is drawn */
+static int s_prev_gs = -1; /* the gamestate MpBeginFrame last left */
 
 static int InPauseMenus(int gs) {
   return gs == GS_PAUSE_MENU || gs == GS_INVENTORY; /* inventory: from pause */
@@ -369,47 +266,19 @@ static void ClosePauseMenus(void) {
   }
 }
 
-/* Called at the top of GamestateUpdate. Pausing from play opens the pause
-   menu for everyone in play; leaving it and its inventory page (back to the
-   game, or out of the level) closes it for everyone. */
-void MpSyncPause(void) {
-  int gs = g_nGamestate, v;
+/* Called at the top of GamestateUpdate. Pausing stops only this game: the
+   others play on (mp_net.c's is_away), and a flight level's clock with them. */
+void MpBeginFrame(void) {
+  int gs = g_nGamestate;
 
   if (gs == GS_RESPAWN || gs == GS_GAME_OVER) {
     MpLevelReloaded(); /* once back in play */
   }
   MpLifeFrame();
-  if (s_prev_gs == GS_GAMEPLAY && gs == GS_PAUSE_MENU) {
-    host_mp_menu_out(1);
-    s_shared_pause = 1;
-    s_close_wanted = 0;
-  } else if (s_shared_pause && InPauseMenus(s_prev_gs) && !InPauseMenus(gs)) {
-    if (!s_close_wanted) {
-      host_mp_menu_out(0); /* closed here, not for another player */
-    }
-    s_shared_pause = 0;
-    s_close_wanted = 0;
-  } else if (!InPauseMenus(gs)) {
-    s_shared_pause = 0;
-    s_close_wanted = 0;
+  if (InPauseMenus(gs)) {
+    MpFlightPausedFrame();
   }
-
-  v = host_mp_menu_next();
-  if (MpSyncFlightResults(s_prev_gs, v)) {
-    v = -1; /* a flight results choice, not the pause menu's */
-  }
-  if (v == 1 && gs == GS_GAMEPLAY && g_nCinematicActive == 0) {
-    EnterPauseMenu(1);
-    s_shared_pause = 1;
-    s_close_wanted = 0;
-  } else if (v == 0 && s_shared_pause && InPauseMenus(gs)) {
-    s_close_wanted = 1;
-  }
-  /* Closing waits until the menu has been drawn: the frozen game picture it
-     puts back is taken then. */
-  if (s_close_wanted && InPauseMenus(g_nGamestate) && g_nMenuDrawFrames >= 5) {
-    ClosePauseMenus();
-  }
+  MpSyncFlightResults(s_prev_gs, host_mp_menu_next());
   s_prev_gs = g_nGamestate;
 }
 

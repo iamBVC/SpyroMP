@@ -47,7 +47,8 @@ int mp_active(void);
 
 /* For the game's draw (imports.c): copies remote slot SLOT's dragon block
    and then its flame state (MP_SPYRO_BLOCK + MP_FLAME_BYTES bytes) into DST and returns 1 when it should be drawn this frame (fresh, in
-   gameplay, in the local player's level); else 0. */
+   gameplay, in the local player's level), 2 when it stands still there (that
+   player paused, is saving or is freeing a dragon); else 0. */
 int mp_remote_block(int slot, void *dst);
 
 /* A client that is connected and has heard from the host in play: the
@@ -61,11 +62,13 @@ int mp_join_level(void);
 /* Players other than this one in its level and alive: -1 when not in a
    multiplayer game. */
 int mp_living_others(void);
+/* ... and in play right now: not paused, nor in a scene or a menu. */
+int mp_playing_others(void);
 
-/* The pause menu, opened and closed for everyone (scenes.c): mp_menu_out
-   tells the others this game opened (1) or closed (0) it; mp_menu_next gives
-   what another player last did (1/0), or -1. */
-void mp_menu_out(int open);
+/* The choice on a flight level's results, everyone's (flight.c): mp_menu_out
+   tells the others this player's; mp_menu_next gives what another player last
+   chose, or -1. */
+void mp_menu_out(int choice);
 int mp_menu_next(void);
 
 /* Scenes (dialogues, a freed dragon, the endings; src/native/game/mp/scenes.c):

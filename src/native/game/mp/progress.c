@@ -18,7 +18,6 @@
 #include "memcard.h"
 #include "save_game.h"
 
-void MpRemoteRescue(int idx); /* scenes.c */
 void MpMeasureMobs(void);     /* mobs.c */
 __attribute__((import_module("host"), import_name("mp_active"))) int
 host_mp_active(void);
@@ -148,12 +147,38 @@ int MpGemTaken(const Actor *a) {
              (bit & 31) & 1;
 }
 
+/* Another player freed the dragon in statue IDX: it goes here at once, as a
+   statue whose dragon was freed already does, and its checkpoint arms. Its
+   kill bit counts it. Where this player respawns does not change. Also
+   called by scenes.c, which hears of it before the progress comes. */
+int MpFreeStatue(int idx) {
+  Actor *a = &g_pActorListBase[idx];
+  DragonStatueState *st;
+
+  if (idx < 0 || idx >= MAX_BITS || a >= g_pActorPoolDynBase ||
+      a->type != ACTOR_TYPE_DRAGON_STATUE || a->mode >= ACTOR_MODE_DORMANT ||
+      a->mode == STATUE_RESCUING) {
+    return 0;
+  }
+  st = a->state;
+  g_anLevelKillBitmapTable[g_nLevelIndex * 8 + (idx >> 5)] |= 1 << (idx & 31);
+  MarkActorLiveKill(a);
+  if (st->partner != -1) {
+    g_pActorListBase[st->partner].mode = CHECKPT_ARMED;
+  }
+  StopSoundVoicesByOwner(a, VOICE_STOP_ALL); /* its rattle */
+  g_pfnLevelEmitParticles(6, EMIT_ACTOR_SPARK, a, 0xffffff);
+  DespawnActorRecord(a);
+  printf("mp: dragon %d was freed by another player\n", idx);
+  return 1;
+}
+
 /* Called by the host for each kill-bitmap bit of the current level that
    another player set. Despawns loaded actor IDX when it is a gem still in
-   the level (enemies wait for the enemy sync), or has a freed dragon's
-   statue go or play its rescue (MAY_PLAY); 1 if it did. */
+   the level (enemies wait for the enemy sync), or a freed dragon's statue;
+   1 if it did. */
 __attribute__((export_name("native_mp_despawn"))) int
-native_mp_despawn(int idx, int may_play) {
+native_mp_despawn(int idx) {
   Actor *a;
 
   if (g_nGamestate != GS_GAMEPLAY || idx < 0 || idx >= 256) {
@@ -163,24 +188,8 @@ native_mp_despawn(int idx, int may_play) {
   if (a >= g_pActorPoolDynBase || a->mode >= ACTOR_MODE_DORMANT) {
     return 0;
   }
-  if (a->type == ACTOR_TYPE_DRAGON_STATUE && a->mode != STATUE_RESCUING) {
-    /* Another player freed this dragon: its rescue plays here too (scenes.c,
-       at the point of the frame the game starts one). Taking the group's
-       progress on joining, it just goes, as when the statue holds a dragon
-       already freed: its checkpoint arms and the statue goes. */
-    DragonStatueState *st = a->state;
-
-    if (may_play) {
-      MpRemoteRescue(idx);
-      return 1;
-    }
-
-    if (st->partner != -1) {
-      g_pActorListBase[st->partner].mode = CHECKPT_ARMED;
-    }
-    g_pfnLevelEmitParticles(6, EMIT_ACTOR_SPARK, a, 0xffffff);
-    DespawnActorRecord(a);
-    return 1;
+  if (a->type == ACTOR_TYPE_DRAGON_STATUE) {
+    return MpFreeStatue(idx);
   }
   if (a->type < ACTOR_TYPE_GEM_1 || a->type > ACTOR_TYPE_GEM_25) {
     return 0;

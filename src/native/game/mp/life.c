@@ -69,7 +69,7 @@ static void Revive(int lives) {
   g_dwSpyroRequestMask = 0;
 }
 
-/* Called at the top of every frame (scenes.c MpSyncPause). */
+/* Called at the top of every frame (scenes.c MpBeginFrame). */
 void MpLifeFrame(void) {
   if (!s_dead) {
     return;
