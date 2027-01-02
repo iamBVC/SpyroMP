@@ -193,9 +193,20 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 # --- the toolchain (wasi-sdk, wabt, SDL3) ----------------------------------------
 
 # Installed into build/toolchain whenever it is missing (it is not in the
-# repository, and deleting the build folder deletes it), or on -Setup.
+# repository, and deleting the build folder deletes it), on -Setup, or when
+# the pinned SDL3 has changed.
 $toolchainReady = Test-Path (Join-Path $Toolchain 'wasm2c-runtime/wasm-rt-impl.c')
-if ($Setup -or -not $toolchainReady) {
+# Also when tools/setup_toolchain.sh names another SDL3 than the installed one.
+$sdlWanted = ''
+if ((Get-Content (Join-Path $Root 'tools/setup_toolchain.sh') -Raw) -match '(?m)^SDL3_VERSION="([^"]+)"') { $sdlWanted = "$($Matches[1]) static" }
+$sdlStamp = Join-Path $Toolchain 'sdl3/VERSION'
+$sdlFound = ''
+if (Test-Path $sdlStamp) { $sdlFound = "$(Get-Content $sdlStamp -TotalCount 1)".Trim() }
+$sdlOutdated = $toolchainReady -and $sdlWanted -and ($sdlFound -ne $sdlWanted)
+if ($sdlOutdated) {
+  Write-Host "SDL3 has changed version: updating it (from '$sdlFound' to '$sdlWanted')." -ForegroundColor Yellow
+}
+if ($Setup -or $sdlOutdated -or -not $toolchainReady) {
   $bash = Find-GitBash
   if (-not $toolchainReady) {
     Write-Host ''

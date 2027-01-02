@@ -766,8 +766,18 @@ static bool datum_equiv(toml_datum_t a, toml_datum_t b) {
            0 == memcmp(a.u.str.ptr, b.u.str.ptr, a.u.str.len);
   case TOML_INT64:
     return a.u.int64 == b.u.int64;
-  case TOML_FP64:
-    return a.u.fp64 == b.u.fp64 || (isnan(a.u.fp64) && isnan(b.u.fp64));
+  case TOML_FP64: {
+    // Input-flushing modes (e.g. DAZ) make distinct subnormals compare equal.
+    // Compare encodings, preserving equivalence of signed zeros and all NaNs.
+    static_assert(sizeof(double) == sizeof(uint64_t), "double must be 64 bits");
+    uint64_t abits, bbits;
+    memcpy(&abits, &a.u.fp64, sizeof(a.u.fp64));
+    memcpy(&bbits, &b.u.fp64, sizeof(b.u.fp64));
+    uint64_t amag = abits & 0x7fffffffffffffffULL;
+    uint64_t bmag = bbits & 0x7fffffffffffffffULL;
+    return abits == bbits || (amag == 0 && bmag == 0) ||
+           (amag > 0x7ff0000000000000ULL && bmag > 0x7ff0000000000000ULL);
+  }
   case TOML_BOOLEAN:
     return !!a.u.boolean == !!b.u.boolean;
   case TOML_DATE:
@@ -2981,6 +2991,9 @@ static int scan_next(scanner_t *sp, bool keymode, token_t *tok) {
       [','] = TOK_COMMA, ['{'] = TOK_LBRACE, ['}'] = TOK_RBRACE};
 again:
   *tok = mktoken(sp, TOK_FIN);
+  // a string token is located at its opening quote
+  int lineno = tok->lineno;
+  int colno = tok->colno;
 
   int ch = S_GET();
   if (ch == TOK_FIN) {
@@ -3034,11 +3047,15 @@ again:
   case '"':
     sp->cur--;
     DO(scan_string(sp, tok));
+    tok->lineno = lineno;
+    tok->colno = colno;
     break;
 
   case '\'':
     sp->cur--;
     DO(scan_litstring(sp, tok));
+    tok->lineno = lineno;
+    tok->colno = colno;
     break;
 
   default:

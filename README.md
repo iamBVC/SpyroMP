@@ -449,6 +449,16 @@ The same setting can go in `spyro.toml`, where it applies to every start,
 level = 63
 ```
 
+To start with some progress instead of a new game, add `debug.start.direct` and
+`debug.start.save`, the path of a save image: the 1536 (0x600) bytes of one save
+slot, laid out as in `include/save_game.h`. The level is still
+`debug.start.level`. Online, the host's save counts; a player who joins has
+theirs ignored.
+
+```powershell
+.\build\win64\spyro.exe --set debug.start.level=21 --set debug.start.direct=true --set debug.start.save=progress.sav
+```
+
 ## Repository layout
 
 | Path | Contents |
@@ -581,6 +591,8 @@ progress is logged on `mp: fight:` lines.
   **[wabt](https://github.com/WebAssembly/wabt)** and
   **[SDL3](https://github.com/libsdl-org/SDL)** — the toolchain and platform
   layer.
+
+The versions in use are listed in [third_party/README.md](third_party/README.md).
 
 ## Legal notice
 

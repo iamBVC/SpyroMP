@@ -41,9 +41,9 @@ WABT_SRC_SHA256="a76cda3c174a43097863a07fc0b0c202f770f53e21806ea2636f167d1ffb1e3
 WABT_SRC_URL="https://github.com/WebAssembly/wabt/releases/download/${WABT_VERSION}/${WABT_SRC_ASSET}"
 
 # Built static on every host (the version Homebrew ships).
-SDL3_VERSION="3.4.16"
+SDL3_VERSION="3.4.22"
 SDL3_SRC_ASSET="SDL3-${SDL3_VERSION}.tar.gz"
-SDL3_SRC_SHA256="7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68"
+SDL3_SRC_SHA256="60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL3_SRC_URL="https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/${SDL3_SRC_ASSET}"
 
 BREW_FORMULAE=(cmake)
